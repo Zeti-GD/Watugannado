@@ -31,7 +31,6 @@ const BENIGN_SINGLE_PROBES = new Set([
 const PURE_ECHO_CMDS = new Set(["echo", "printf", "write-output", "write-host"]);
 const MAX_ROLLOUT_SCAN_BYTES = 8 * 1024 * 1024;
 const ROLLOUT_CHUNK_BYTES = 65_536;
-const MAX_TOOL_KEY_HISTORY = 2048;
 const LOCK_STALE_MS = 5000;
 const LOCK_WAIT_MS = 1000;
 const LOCK_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
@@ -318,7 +317,7 @@ function sleepMs(ms) {
   Atomics.wait(LOCK_SLEEP_BUF, 0, 0, ms);
 }
 
-function withSessionLock(stateFile, fn) {
+function withSessionLock(stateFile, fn, onTimeout) {
   if (!stateFile) return fn();
   const lockPath = `${stateFile}.lock`;
   const deadline = Date.now() + LOCK_WAIT_MS;
@@ -343,7 +342,7 @@ function withSessionLock(stateFile, fn) {
         // Lock disappeared or unreadable; retry briefly
       }
       if (Date.now() >= deadline) {
-        break;
+        return onTimeout ? onTimeout() : 1;
       }
       sleepMs(10);
     }
@@ -359,6 +358,54 @@ function withSessionLock(stateFile, fn) {
       }
     }
   }
+}
+
+function getSeqSidecarFile(stateFile, kind, seq) {
+  if (!stateFile) return null;
+  return `${stateFile}.${kind}.${seq}.txt`;
+}
+
+function readSidecarSet(filePath) {
+  if (!filePath) return new Set();
+  try {
+    const raw = fs.readFileSync(filePath, "utf8");
+    return new Set(raw.split(/\r?\n/).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
+function appendSidecarEntry(filePath, entry) {
+  if (!filePath || !entry) return;
+  try {
+    const current = readSidecarSet(filePath);
+    if (current.has(entry)) return;
+    fs.appendFileSync(filePath, `${entry}\n`, "utf8");
+  } catch {
+    // Best-effort sidecar append
+  }
+}
+
+function hasEntryInEarlierSeq(stateFile, kind, currentSeq, entry) {
+  if (!stateFile || !entry) return false;
+  const dir = path.dirname(stateFile);
+  const prefix = `${path.basename(stateFile)}.${kind}.`;
+  let entries;
+  try {
+    entries = fs.readdirSync(dir);
+  } catch {
+    return false;
+  }
+  for (const name of entries) {
+    if (!name.startsWith(prefix) || !name.endsWith(".txt")) continue;
+    const seqStr = name.slice(prefix.length, -4);
+    const seq = Number(seqStr);
+    if (!Number.isFinite(seq) || seq >= currentSeq) continue;
+    if (readSidecarSet(path.join(dir, name)).has(entry)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function atomicWriteJson(filePath, obj) {
@@ -778,12 +825,6 @@ function retireAntigravityPrompt(state, newHash) {
   if (state.promptHash && state.promptHash !== newHash && !state.retiredPromptHashes.includes(state.promptHash)) {
     state.retiredPromptHashes = [...state.retiredPromptHashes.slice(-15), state.promptHash];
   }
-  for (const k of state.activePromptToolKeys) {
-    if (k && !state.retiredToolKeys.includes(k)) {
-      state.retiredToolKeys = [...state.retiredToolKeys.slice(-(MAX_TOOL_KEY_HISTORY - 1)), k];
-    }
-  }
-  state.activePromptToolKeys = [];
 }
 
 function getAntigravityToolKey(payload) {
@@ -800,7 +841,7 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
     } else {
       out({ injectSteps: [{ errorMessage: { userMessage: msg } }], terminationBehavior: "terminate" });
     }
-    return;
+    return 0;
   }
 
   if (event === "PreInvocation") {
@@ -829,7 +870,7 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
         process.stderr.write(`Watugonnado failed to clear abort marker: ${cleared.error}\n`);
       }
       out({});
-      return;
+      return 0;
     }
     const pending = resolvePendingAbort(abortFile, state);
     if (pending) {
@@ -837,45 +878,24 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
         injectSteps: [{ errorMessage: { userMessage: pending.reason } }],
         terminationBehavior: "terminate",
       });
-      return;
+      return 0;
     }
     out({});
-    return;
+    return 0;
   }
 
   if (event === "PreToolUse") {
     const pending = resolvePendingAbort(abortFile, state);
     if (pending) {
       out({ decision: "deny", reason: pending.reason });
-      return;
+      return 0;
     }
     const toolKey = getAntigravityToolKey(payload);
     if (toolKey && !state.stateCorrupted) {
-      const fresh = loadState(stateFile);
-      if (fresh.stateCorrupted) {
-        const freshPending = resolvePendingAbort(abortFile, fresh);
-        if (freshPending) {
-          out({ decision: "deny", reason: freshPending.reason });
-          return;
-        }
-      } else if (fresh.promptSeq === state.promptSeq) {
-        const freshPending = resolvePendingAbort(abortFile, fresh);
-        if (freshPending) {
-          out({ decision: "deny", reason: freshPending.reason });
-          return;
-        }
-        fresh.retiredToolKeys = fresh.retiredToolKeys.filter((k) => k !== toolKey);
-        if (!fresh.activePromptToolKeys.includes(toolKey)) {
-          fresh.activePromptToolKeys = [
-            ...fresh.activePromptToolKeys.slice(-(MAX_TOOL_KEY_HISTORY - 1)),
-            toolKey,
-          ];
-          atomicWriteJson(stateFile, fresh);
-        }
-      }
+      appendSidecarEntry(getSeqSidecarFile(stateFile, "keys", state.promptSeq), toolKey);
     }
     out({ decision: "allow" });
-    return;
+    return 0;
   }
 
   if (event === "PostInvocation") {
@@ -883,7 +903,7 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
     const pHash = hashPrompt(userText);
     if (pHash !== "" && state.retiredPromptHashes.includes(pHash)) {
       out({});
-      return;
+      return 0;
     }
     if (pHash !== "" && !state.promptHash) {
       state.consecutiveFailures = 0;
@@ -897,7 +917,7 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
       state.clearFailedError = cleared.ok ? "" : cleared.error;
       atomicWriteJson(stateFile, state);
       out({});
-      return;
+      return 0;
     }
     const pending = resolvePendingAbort(abortFile, state);
     if (pending) {
@@ -905,18 +925,25 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
         injectSteps: [{ errorMessage: { userMessage: pending.reason } }],
         terminationBehavior: "terminate",
       });
-      return;
+      return 0;
     }
     out({});
-    return;
+    return 0;
   }
 
   if (event === "PostToolUse") {
     const toolName = String(payload.toolCall?.name || "");
     const dedupKey = getAntigravityToolKey(payload);
-    if (dedupKey && (state.seenToolIds.includes(dedupKey) || state.retiredToolKeys.includes(dedupKey))) {
-      out({});
-      return;
+    if (dedupKey) {
+      if (state.seenToolIds.includes(dedupKey)) {
+        out({});
+        return 0;
+      }
+      const inCurrentSeq = readSidecarSet(getSeqSidecarFile(stateFile, "keys", state.promptSeq)).has(dedupKey);
+      if (!inCurrentSeq && hasEntryInEarlierSeq(stateFile, "keys", state.promptSeq, dedupKey)) {
+        out({});
+        return 0;
+      }
     }
 
     const userText = String(payload.lastUserInput || "");
@@ -928,7 +955,7 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
     ) {
       // Stale PostToolUse from an earlier prompt
       out({});
-      return;
+      return 0;
     }
     if (userText.trim()) {
       if (detectFailFastRequested(userText)) {
@@ -943,11 +970,11 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
     const failure = extractFailure(payload, event, "antigravity");
     if (!failure) {
       out({});
-      return;
+      return 0;
     }
     if (typeof failure === "object" && failure.benignProbe && !state.failFastRequested) {
       out({});
-      return;
+      return 0;
     }
 
     if (dedupKey) {
@@ -973,20 +1000,21 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
         `Watugonnado failed to persist state fallback: ${saved.error}; emergency=${emRes.ok}\n`
       );
       if (!emRes.ok) {
-        process.exit(1);
+        return 1;
       }
     }
     out({});
-    return;
+    return 0;
   }
 
   out({});
+  return 0;
 }
 
 function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, ioError) {
   if (ioError && (event === "PreToolUse" || event === "UserPromptSubmit")) {
     process.stderr.write(`Watugonnado persistence failure: ${ioError}\n`);
-    if (event === "PreToolUse") process.exit(2);
+    if (event === "PreToolUse") return 2;
   }
 
   if (event === "UserPromptSubmit") {
@@ -1016,7 +1044,7 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
       process.stderr.write(`Watugonnado failed to save state: ${saved.error}\n`);
     }
     out({});
-    return;
+    return 0;
   }
 
   const incomingTurnId = typeof payload.turn_id === "string" ? payload.turn_id : "";
@@ -1025,21 +1053,17 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
     const pending = resolvePendingAbort(abortFile, state, incomingTurnId);
     if (pending) {
       process.stderr.write(pending.reason + "\n");
-      process.exit(2);
+      return 2;
     }
     if (incomingTurnId && state.retiredTurnIds.includes(incomingTurnId)) {
       out({});
-      return;
+      return 0;
     }
-    if (incomingTurnId && !state.stateCorrupted && state.lastObservedTurnId !== incomingTurnId && !state.activeTurnId) {
-      const fresh = loadState(stateFile);
-      if (!fresh.stateCorrupted && fresh.promptSeq === state.promptSeq && !fresh.activeTurnId && fresh.lastObservedTurnId !== incomingTurnId) {
-        fresh.lastObservedTurnId = incomingTurnId;
-        atomicWriteJson(stateFile, fresh);
-      }
+    if (incomingTurnId && !state.stateCorrupted && !state.activeTurnId) {
+      appendSidecarEntry(getSeqSidecarFile(stateFile, "turns", state.promptSeq), incomingTurnId);
     }
     out({});
-    return;
+    return 0;
   }
 
   if (event === "PostToolUseFailure" || event === "PostToolUse") {
@@ -1047,11 +1071,16 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
     if (incomingTurnId) {
       if (state.retiredTurnIds.includes(incomingTurnId)) {
         out({});
-        return;
+        return 0;
+      }
+      const inCurrentTurns = readSidecarSet(getSeqSidecarFile(stateFile, "turns", state.promptSeq)).has(incomingTurnId);
+      if (!inCurrentTurns && hasEntryInEarlierSeq(stateFile, "turns", state.promptSeq, incomingTurnId)) {
+        out({});
+        return 0;
       }
       if (state.activeTurnId && incomingTurnId !== state.activeTurnId) {
         out({});
-        return;
+        return 0;
       }
       if (!state.activeTurnId) {
         state.activeTurnId = incomingTurnId;
@@ -1068,19 +1097,19 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
     if (toolId && state.seenToolIds.includes(toolId)) {
       if (turnUpdated) atomicWriteJson(stateFile, state);
       out({});
-      return;
+      return 0;
     }
 
     const failure = extractFailure(payload, event, host);
     if (!failure) {
       if (turnUpdated) atomicWriteJson(stateFile, state);
       out({});
-      return;
+      return 0;
     }
     if (typeof failure === "object" && failure.benignProbe && !state.failFastRequested) {
       if (turnUpdated) atomicWriteJson(stateFile, state);
       out({});
-      return;
+      return 0;
     }
 
     if (toolId) {
@@ -1112,10 +1141,11 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
       continue: false,
       stopReason: reason,
     });
-    return;
+    return 0;
   }
 
   out({});
+  return 0;
 }
 
 function main() {
@@ -1152,14 +1182,39 @@ function main() {
   const { stateFile, ioError } = getStateFile(host, sessionId);
   const abortFile = getAbortFile(stateFile);
 
-  withSessionLock(stateFile, () => {
-    const state = loadState(stateFile);
-    if (host === "antigravity") {
-      handleAntigravity(event, payload, stateFile, abortFile, state, ioError);
-    } else {
-      handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, ioError);
+  const exitCode = withSessionLock(
+    stateFile,
+    () => {
+      const state = loadState(stateFile);
+      if (host === "antigravity") {
+        return handleAntigravity(event, payload, stateFile, abortFile, state, ioError);
+      }
+      return handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, ioError);
+    },
+    () => {
+      const reason = buildAbortReason("lock", "Session lock acquisition timed out; failing closed.", "ko");
+      process.stderr.write(`${reason}\n`);
+      if (host === "antigravity") {
+        if (event === "PreToolUse") {
+          out({ decision: "deny", reason });
+          return 0;
+        }
+        if (event === "PreInvocation" || event === "PostInvocation") {
+          out({ injectSteps: [{ errorMessage: { userMessage: reason } }], terminationBehavior: "terminate" });
+          return 0;
+        }
+        return 1;
+      }
+      if (event === "PreToolUse") {
+        return 2;
+      }
+      out({ continue: false, stopReason: reason });
+      return 0;
     }
-  });
+  );
+  if (typeof exitCode === "number" && exitCode !== 0) {
+    process.exit(exitCode);
+  }
 }
 
 main();
