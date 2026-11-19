@@ -11,7 +11,7 @@ const FAIL_FAST_PROMPT_RE =
   /실패\s*(시|하면|할\s*때).*(중단|멈춰|정지|스톱)|안\s*되면.*(멈춰|중단|정지)|fail[- ]?fast|stop\s+on\s+fail/i;
 
 const NEGATED_FAIL_FAST_RE =
-  /\b(?:do\s+not|don't|never|not|no)\s+(?:stop\s+on\s+fail|fail[- ]?fast)\b|(?:실패\s*(?:시|하면|해도)|안\s*돼도).*(?:중단|멈추|정지|스톱)\s*(?:하지\s*마|마|말|않)/i;
+  /\b(?:do\s+not|don't|never|not|no|disable|without|turn\s+off|skip|ignore)\s+(?:stop\s+on\s+fail|fail[- ]?fast)\b|(?:실패\s*(?:시|하면|해도)|안\s*돼도).*(?:중단|멈추|정지|스톱)\s*(?:하지\s*마|마|말|않|비활성화|꺼|끄|해제)|(?:fail[- ]?fast|즉시\s*중단)\s*(?:비활성화|해제|꺼|끄고)/i;
 
 const EXIT_ONE_TEXT_RE = /^(?:exit\s*(?:code|status)|code)\s*:?\s*1\b|^exit\s*1$/im;
 const BENIGN_SINGLE_PROBES = new Set([
@@ -52,7 +52,17 @@ function hasUnquotedShellChain(str, isPosix = false) {
       continue;
     }
     if (inDouble) {
-      if (ch === "`" || (ch === "\\" && (str[i + 1] === '"' || str[i + 1] === "\\"))) {
+      if (ch === "$" && (str[i + 1] === "(" || str[i + 1] === "{")) {
+        return true;
+      }
+      if (isPosix && ch === "`") {
+        return true;
+      }
+      if (!isPosix && ch === "`") {
+        i += 1;
+        continue;
+      }
+      if (ch === "\\" && (str[i + 1] === '"' || str[i + 1] === "\\" || str[i + 1] === "$" || str[i + 1] === "`")) {
         i += 1;
         continue;
       }
@@ -238,10 +248,13 @@ function defaultState() {
     seenToolIds: [],
     lang: "ko",
     promptHash: "",
+    retiredPromptHashes: [],
     activeTurnId: "",
     lastObservedTurnId: "",
     retiredTurnIds: [],
     promptSeq: 0,
+    pendingAbort: null,
+    clearFailedError: "",
   };
 }
 
@@ -255,10 +268,13 @@ function loadState(filePath) {
       seenToolIds: Array.isArray(parsed.seenToolIds) ? parsed.seenToolIds : [],
       lang: parsed.lang === "en" ? "en" : "ko",
       promptHash: typeof parsed.promptHash === "string" ? parsed.promptHash : "",
+      retiredPromptHashes: Array.isArray(parsed.retiredPromptHashes) ? parsed.retiredPromptHashes : [],
       activeTurnId: typeof parsed.activeTurnId === "string" ? parsed.activeTurnId : "",
       lastObservedTurnId: typeof parsed.lastObservedTurnId === "string" ? parsed.lastObservedTurnId : "",
       retiredTurnIds: Array.isArray(parsed.retiredTurnIds) ? parsed.retiredTurnIds : [],
       promptSeq: Number(parsed.promptSeq) || 0,
+      pendingAbort: parsed.pendingAbort && typeof parsed.pendingAbort === "object" ? parsed.pendingAbort : null,
+      clearFailedError: typeof parsed.clearFailedError === "string" ? parsed.clearFailedError : "",
     };
   } catch {
     return defaultState();
@@ -626,6 +642,41 @@ function out(obj) {
   process.stdout.write(JSON.stringify(obj));
 }
 
+function resolvePendingAbort(abortFile, state, incomingTurnId = "") {
+  if (state.clearFailedError) {
+    return {
+      corrupted: true,
+      reason: buildAbortReason("state", `Failed to clear previous abort: ${state.clearFailedError}`, state.lang),
+    };
+  }
+  const fromFile = readAbort(abortFile, state.lang);
+  if (fromFile) {
+    if (
+      fromFile.corrupted ||
+      (fromFile.promptSeq === state.promptSeq &&
+        (!fromFile.turnId || !incomingTurnId || fromFile.turnId === incomingTurnId))
+    ) {
+      return fromFile;
+    }
+  }
+  const fromState = state.pendingAbort;
+  if (
+    fromState &&
+    typeof fromState.reason === "string" &&
+    fromState.promptSeq === state.promptSeq &&
+    (!fromState.turnId || !incomingTurnId || fromState.turnId === incomingTurnId)
+  ) {
+    return fromState;
+  }
+  return null;
+}
+
+function retireAntigravityPrompt(state, newHash) {
+  if (state.promptHash && state.promptHash !== newHash && !state.retiredPromptHashes.includes(state.promptHash)) {
+    state.retiredPromptHashes = [...state.retiredPromptHashes.slice(-15), state.promptHash];
+  }
+}
+
 function handleAntigravity(event, payload, stateFile, abortFile, state, ioError) {
   if (ioError && (event === "PreToolUse" || event === "PreInvocation")) {
     const msg = buildAbortReason("state", `Persistence unavailable: ${ioError}`, state.lang);
@@ -641,15 +692,19 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
     const invNum = typeof payload.invocationNum === "number" ? payload.invocationNum : null;
     const userText = typeof payload.lastUserInput === "string" ? payload.lastUserInput : "";
     const pHash = hashPrompt(userText);
-    const isNewPrompt = invNum === 0 || (pHash !== "" && pHash !== state.promptHash);
+    const isRetired = pHash !== "" && state.retiredPromptHashes.includes(pHash);
+    const isNewPrompt = invNum === 0 || (pHash !== "" && pHash !== state.promptHash && !isRetired);
     if (isNewPrompt) {
+      retireAntigravityPrompt(state, pHash);
       state.consecutiveFailures = 0;
       state.seenToolIds = [];
       state.failFastRequested = detectFailFastRequested(userText);
       state.lang = detectLang(userText, state.lang);
       state.promptHash = pHash;
       state.promptSeq += 1;
+      state.pendingAbort = null;
       const cleared = clearAbort(abortFile);
+      state.clearFailedError = cleared.ok ? "" : cleared.error;
       atomicWriteJson(stateFile, state);
       if (!cleared.ok) {
         process.stderr.write(`Watugonnado failed to clear abort marker: ${cleared.error}\n`);
@@ -657,8 +712,8 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
       out({});
       return;
     }
-    const pending = readAbort(abortFile, state.lang);
-    if (pending && (pending.corrupted || pending.promptSeq === state.promptSeq)) {
+    const pending = resolvePendingAbort(abortFile, state);
+    if (pending) {
       out({
         injectSteps: [{ errorMessage: { userMessage: pending.reason } }],
         terminationBehavior: "terminate",
@@ -670,8 +725,8 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
   }
 
   if (event === "PreToolUse") {
-    const pending = readAbort(abortFile, state.lang);
-    if (pending && (pending.corrupted || pending.promptSeq === state.promptSeq)) {
+    const pending = resolvePendingAbort(abortFile, state);
+    if (pending) {
       out({ decision: "deny", reason: pending.reason });
       return;
     }
@@ -682,20 +737,26 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
   if (event === "PostInvocation") {
     const userText = typeof payload.lastUserInput === "string" ? payload.lastUserInput : "";
     const pHash = hashPrompt(userText);
-    if (pHash !== "" && pHash !== state.promptHash) {
+    if (pHash !== "" && state.retiredPromptHashes.includes(pHash)) {
+      out({});
+      return;
+    }
+    if (pHash !== "" && !state.promptHash) {
       state.consecutiveFailures = 0;
       state.seenToolIds = [];
       state.failFastRequested = detectFailFastRequested(userText);
       state.lang = detectLang(userText, state.lang);
       state.promptHash = pHash;
       state.promptSeq += 1;
-      clearAbort(abortFile);
+      state.pendingAbort = null;
+      const cleared = clearAbort(abortFile);
+      state.clearFailedError = cleared.ok ? "" : cleared.error;
       atomicWriteJson(stateFile, state);
       out({});
       return;
     }
-    const pending = readAbort(abortFile, state.lang);
-    if (pending && (pending.corrupted || pending.promptSeq === state.promptSeq)) {
+    const pending = resolvePendingAbort(abortFile, state);
+    if (pending) {
       out({
         injectSteps: [{ errorMessage: { userMessage: pending.reason } }],
         terminationBehavior: "terminate",
@@ -717,7 +778,7 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
 
     const userText = String(payload.lastUserInput || "");
     const pHash = hashPrompt(userText);
-    if (pHash && state.promptHash && pHash !== state.promptHash) {
+    if (pHash && (state.retiredPromptHashes.includes(pHash) || (state.promptHash && pHash !== state.promptHash))) {
       // Stale PostToolUse from an earlier prompt
       out({});
       return;
@@ -747,16 +808,21 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
     }
     state.consecutiveFailures += 1;
     const errMsg = typeof failure === "string" ? failure : failure.message;
-    const writeRes = atomicWriteJson(abortFile, {
+    const abortRecord = {
       reason: buildAbortReason(toolName, errMsg, state.lang),
       ts: Date.now(),
       promptHash: state.promptHash,
       promptSeq: state.promptSeq,
-    });
+    };
+    const writeRes = atomicWriteJson(abortFile, abortRecord);
     if (!writeRes.ok) {
+      state.pendingAbort = abortRecord;
       process.stderr.write(`Watugonnado failed to persist abort marker: ${writeRes.error}\n`);
     }
-    atomicWriteJson(stateFile, state);
+    const saved = atomicWriteJson(stateFile, state);
+    if (!writeRes.ok && !saved.ok) {
+      process.stderr.write(`Watugonnado failed to persist state fallback: ${saved.error}\n`);
+    }
     out({});
     return;
   }
@@ -772,8 +838,10 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
 
   if (event === "UserPromptSubmit") {
     const promptText = String(payload.prompt || payload.user_prompt || "");
-    if (state.lastObservedTurnId && !state.retiredTurnIds.includes(state.lastObservedTurnId)) {
-      state.retiredTurnIds = [...state.retiredTurnIds.slice(-15), state.lastObservedTurnId];
+    for (const tid of [state.activeTurnId, state.lastObservedTurnId]) {
+      if (tid && !state.retiredTurnIds.includes(tid)) {
+        state.retiredTurnIds = [...state.retiredTurnIds.slice(-15), tid];
+      }
     }
     state.activeTurnId = typeof payload.turn_id === "string" ? payload.turn_id : "";
     state.lastObservedTurnId = "";
@@ -783,7 +851,9 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
     state.lang = detectLang(promptText, state.lang);
     state.promptHash = hashPrompt(promptText);
     state.promptSeq += 1;
+    state.pendingAbort = null;
     const cleared = clearAbort(abortFile);
+    state.clearFailedError = cleared.ok ? "" : cleared.error;
     const saved = atomicWriteJson(stateFile, state);
     if (!cleared.ok) {
       process.stderr.write(`Watugonnado failed to clear abort marker: ${cleared.error}\n`);
@@ -798,18 +868,12 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
   const incomingTurnId = typeof payload.turn_id === "string" ? payload.turn_id : "";
 
   if (event === "PreToolUse") {
-    if (incomingTurnId && !state.activeTurnId && !state.retiredTurnIds.includes(incomingTurnId)) {
-      state.activeTurnId = incomingTurnId;
-      state.lastObservedTurnId = incomingTurnId;
-      atomicWriteJson(stateFile, state);
+    if (incomingTurnId && state.retiredTurnIds.includes(incomingTurnId)) {
+      out({});
+      return;
     }
-    const pending = readAbort(abortFile, state.lang);
-    if (
-      pending &&
-      (pending.corrupted ||
-        (pending.promptSeq === state.promptSeq &&
-          (!pending.turnId || !incomingTurnId || pending.turnId === incomingTurnId)))
-    ) {
+    const pending = resolvePendingAbort(abortFile, state, incomingTurnId);
+    if (pending) {
       process.stderr.write(pending.reason + "\n");
       process.exit(2);
     }
@@ -856,12 +920,16 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
     state.consecutiveFailures += 1;
     const errMsg = typeof failure === "string" ? failure : failure.message;
     const reason = buildAbortReason(toolName, errMsg, state.lang);
-    const writeRes = atomicWriteJson(abortFile, {
+    const abortRecord = {
       reason,
       ts: Date.now(),
       promptSeq: state.promptSeq,
       turnId: incomingTurnId || state.activeTurnId || "",
-    });
+    };
+    const writeRes = atomicWriteJson(abortFile, abortRecord);
+    if (!writeRes.ok) {
+      state.pendingAbort = abortRecord;
+    }
     const saved = atomicWriteJson(stateFile, state);
     if (!writeRes.ok || !saved.ok) {
       process.stderr.write(
@@ -879,7 +947,7 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
 }
 
 function main() {
-  const cli = parseArgs(process.argv.slice(2));
+  const cli = parseArgs(process.argv.slice(1));
   const input = readPayloadResult();
 
   if (input.kind === "malformed") {
