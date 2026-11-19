@@ -6,7 +6,7 @@
 
 > *"急がばまず深く潜れ — 毎ターン Todo 監査証跡を可視化し、重要な操作が失敗したら即座に停止し、すべての主張に根拠ラベルを付けよ。"*
 
-`pstack` スタイルのエンジニアリング規律に着想を得た **Watugonnado**（`v1.0.0`）は、複数の AI コーディングエージェント環境で標準化されたプレイブック、透明な進捗追跡、ランタイム Fail-Fast フック、反証可能な検証ゲートを強制します。
+`pstack` スタイルのエンジニアリング規律に着想を得た **Watugonnado**（`v1.0.0`）は、複数の AI コーディングエージェント環境で標準化されたスペルデッキ（SpellDeck）、透明な進捗追跡、ランタイム Fail-Fast フック、反証可能な検証ゲートを強制します。
 
 ---
 
@@ -14,7 +14,7 @@
 
 - [なぜ Watugonnado なのか](#なぜ-watugonnado-なのか)
 - [主な機能](#主な機能)
-- [5 つの標準プレイブック](#5-つの標準プレイブック)
+- [5 つの標準スペルデッキ (SpellDeck)](#5-つの標準スペルデッキ-spelldeck)
 - [7 ステータスによる不変の監査証跡](#7-ステータスによる不変の監査証跡)
 - [実行モード: Step-by-Step と Continuous](#実行モード-step-by-step-と-continuous)
 - [Universal Action Fail-Fast とガードフック](#universal-action-fail-fast-とガードフック)
@@ -28,10 +28,10 @@
 
 AI コーディングエージェントは、計画を飛ばしたり、失敗した手順や面倒な手順を黙って削除したり、失敗するツールを盲目的に再試行したり、検証を実行せずに完了と報告したりしがちです。Watugonnado は**行動ルール・スキル**と**決定論的なフック制御**の両面からこれらを防ぎます。
 
-1. **手順の省略を防止**: すべての複数ステップ作業は、まず標準プレイブックのいずれかに割り当て、最上位ステップを原文どおり Todo チェックリストへコピーして開始します。
+1. **手順の省略を防止**: すべての複数ステップ作業は、まず標準スペルデッキ（SpellDeck）のいずれかに割り当て、最上位ステップを原文どおり Todo チェックリストへコピーして開始します。
 2. **暗黙の削除を禁止**: 作業途中で項目を削除することはできません。すべての項目は 7 つの公式ステータスのいずれかで履歴に残ります。
 3. **無断フォールバックを遮断**: 重要なツール、モデル呼び出し、サブエージェント委譲、コマンドが失敗した場合、ランタイムガードフック（`watugonnado-guard.mjs`）が後続処理を即座に停止させ、エージェントによる勝手な回避を防ぎます。
-4. **根拠なき完了宣言を禁止**: 各プレイブックの最後にある 2 つのステップ（`Verify & Prove` と `Clean Up & Final Review / Delivery`）は `(Mandatory: no skip)` であり、実行証拠なしには完了にできません。
+4. **根拠なき完了宣言を禁止**: 各スペルデッキの最後にある 2 つのステップ（`Verify & Prove` と `Clean Up & Final Review / Delivery`）は `(Mandatory: no skip)` であり、実行証拠なしには完了にできません。
 
 ---
 
@@ -39,7 +39,7 @@ AI コーディングエージェントは、計画を飛ばしたり、失敗�
 
 | 機能 | 説明 |
 | :--- | :--- |
-| **プレイブックルーター (`watugonnado`)** | 機能実装、バグ修正、リファクタリング、調査・ドキュメント作成、カスタム多段階オーケストレーションを標準 5 ステップへ振り分けます。 |
+| **スペルデッキルーター (`watugonnado`)** | 機能実装、バグ修正、リファクタリング、調査・ドキュメント作成、カスタム多段階オーケストレーションを標準 5 ステップへ振り分けます。 |
 | **永続 Todo 表示** | 作業中は毎回の応答先頭にステータスヘッダーと完全な Markdown チェックリストを出力し、ホスト側トラッカー（`TodoWrite`、`update_plan`）とも同期します。 |
 | **7 ステータス監査証跡** | `Completed`、`Skipped`、`Cancelled`、`Revised`、`In progress`、`Pending`、`Blocked` により履歴を失わずに追跡します。 |
 | **デュアル実行モード** | デフォルトの `Step-by-Step`（状態変更ステップごとにユーザー承認を待機）と、オプトインの `Continuous` モードを備えています。 |
@@ -49,39 +49,39 @@ AI コーディングエージェントは、計画を飛ばしたり、失敗�
 
 ---
 
-## 5 つの標準プレイブック
+## 5 つの標準スペルデッキ (SpellDeck)
 
-ファイルを変更したり状態を変えるコマンドを実行したりする前に、エージェントはまず読み取り専用の偵察を行い、該当するプレイブックを選んで最上位ステップを原文どおり Todo リストへ登録します。
+ファイルを変更したり状態を変えるコマンドを実行したりする前に、エージェントはまず読み取り専用の偵察を行い、該当するスペルデッキを選んで最上位ステップを原文どおり Todo リストへ登録します。
 
-### プレイブック A — 機能実装 (`feature`)
+### スペルデッキ A — 機能実装 (`feature`)
 1. `Context & Deep Comprehension`（コンテキストとコードの深層理解）
 2. `Design & Impact Plan`（設計と影響範囲の計画）
 3. `Implementation`（実装）
 4. `Verify & Prove`（検証と証拠確認 — *Mandatory: no skip*）
 5. `Clean Up & Final Review`（整理と最終レビュー — *Mandatory: no skip*）
 
-### プレイブック B — バグ修正 (`bugfix`)
+### スペルデッキ B — バグ修正 (`bugfix`)
 1. `Reproduce & Isolate Root Cause`（問題の再現と根本原因の切り分け）
 2. `Minimal Fix & Regression Plan`（最小修正と回帰防止計画）
 3. `Apply Fix & Regression Guard`（修正適用と回帰防止ガードの追加）
 4. `Verify & Prove`（検証と証拠確認 — *Mandatory: no skip*）
 5. `Clean Up & Final Review`（整理と最終レビュー — *Mandatory: no skip*）
 
-### プレイブック C — リファクタリング (`refactor`)
+### スペルデッキ C — リファクタリング (`refactor`)
 1. `Baseline Behavior & Invariants`（ベースライン動作と不変条件の確認）
 2. `Incremental Refactor Blueprint`（段階的リファクタリング設計）
 3. `Structural Transformation`（構造変換の実行）
 4. `Verify & Prove`（動作等価性の検証と証拠確認 — *Mandatory: no skip*）
 5. `Clean Up & Final Review`（整理と最終レビュー — *Mandatory: no skip*）
 
-### プレイブック D — 調査・リサーチ・ドキュメント作成 (`investigate`)
+### スペルデッキ D — 調査・リサーチ・ドキュメント作成 (`investigate`)
 1. `Scope & Source Inventory`（調査範囲とソース一覧の確認）
 2. `Deep Evidence Collection`（根拠データと詳細コンテキストの収集）
 3. `Structure & Draft Synthesis`（構造設計と本文作成）
 4. `Verify & Prove`（事実関係・漏れ・リンクの検証 — *Mandatory: no skip*）
 5. `Clean Up & Final Delivery`（最終成果物の点検と納品 — *Mandatory: no skip*）
 
-### プレイブック E — カスタム多段階オーケストレーション (`custom`)
+### スペルデッキ E — カスタム多段階オーケストレーション (`custom`)
 1. `Frame Goal & Definition of Done`（目標と完了条件の定義）
 2. `Design Workflow & Phase Breakdown`（ワークフローとフェーズ分割の設計）
 3. `Execute Phases Sequentially`（フェーズごとの順次実行）
@@ -92,7 +92,7 @@ AI コーディングエージェントは、計画を飛ばしたり、失敗�
 
 ## 7 ステータスによる不変の監査証跡
 
-一度登録されたプレイブック項目やサブステップは決して黙って削除されません。同時に `In progress` にできるのは、最上位ステップ 1 つ（およびその配下のサブステップ 1 つ）のみです。
+一度登録されたスペルデッキ項目やサブステップは決して黙って削除されません。同時に `In progress` にできるのは、最上位ステップ 1 つ（およびその配下のサブステップ 1 つ）のみです。
 
 | ステータス | 表記形式 | 用途 |
 | :--- | :--- | :--- |
@@ -151,7 +151,7 @@ Watugonnado は、ルール定義（[`rules/AGENTS.md`](./rules/AGENTS.md)）と
 
 ## 証拠優先の検証 (`watugonnado-verify`)
 
-[`skills/watugonnado-verify/SKILL.md`](./skills/watugonnado-verify/SKILL.md) は、すべてのプレイブックでスキップ不可の `Verify & Prove` フェーズを統括します。
+[`skills/watugonnado-verify/SKILL.md`](./skills/watugonnado-verify/SKILL.md) は、すべてのスペルデッキでスキップ不可の `Verify & Prove` フェーズを統括します。
 
 ### 4 段階の検証階層
 
@@ -198,7 +198,7 @@ Watugonnado/
 │   └── AGENTS.md                   # ワークフロー・監査証跡・Fail-Fast・応答規則
 ├── skills/
 │   ├── watugonnado/
-│   │   └── SKILL.md                # メインプレイブックルーターおよび永続 Todo スキル
+│   │   └── SKILL.md                # メインスペルデッキルーターおよび永続 Todo スキル
 │   └── watugonnado-verify/
 │       └── SKILL.md                # 必須 4 段階証拠優先検証スキル
 ├── hooks.json                      # Antigravity 用フック定義

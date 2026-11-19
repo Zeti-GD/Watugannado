@@ -6,7 +6,7 @@
 
 > *"Si quieres ir rápido, profundiza primero — mantén el registro de auditoría Todo visible en cada turno, detente de inmediato cuando falle una acción crítica y etiqueta cada afirmación."*
 
-Inspirado en la disciplina de ingeniería de `pstack`, **Watugonnado** (`v1.0.0`) impone playbooks estandarizados, seguimiento transparente del progreso, hooks Fail-Fast en tiempo de ejecución y compuertas de verificación refutables en distintos agentes de programación con IA.
+Inspirado en la disciplina de ingeniería de `pstack`, **Watugonnado** (`v1.0.0`) impone SpellDecks estandarizados, seguimiento transparente del progreso, hooks Fail-Fast en tiempo de ejecución y compuertas de verificación refutables en distintos agentes de programación con IA.
 
 ---
 
@@ -14,7 +14,7 @@ Inspirado en la disciplina de ingeniería de `pstack`, **Watugonnado** (`v1.0.0`
 
 - [¿Por qué Watugonnado?](#por-qué-watugonnado)
 - [Capacidades principales](#capacidades-principales)
-- [Los 5 Playbooks canónicos](#los-5-playbooks-canónicos)
+- [Los 5 SpellDecks canónicos](#los-5-spelldecks-canónicos)
 - [Registro de auditoría inmutable de 7 estados](#registro-de-auditoría-inmutable-de-7-estados)
 - [Modos de ejecución: Step-by-Step vs. Continuous](#modos-de-ejecución-step-by-step-vs-continuous)
 - [Universal Action Fail-Fast y hook de guardia](#universal-action-fail-fast-y-hook-de-guardia)
@@ -28,10 +28,10 @@ Inspirado en la disciplina de ingeniería de `pstack`, **Watugonnado** (`v1.0.0`
 
 Los agentes de código con IA suelen saltarse la planificación, eliminar silenciosamente pasos fallidos o incómodos, reintentar a ciegas herramientas con errores o declarar una tarea terminada sin ejecutar comprobaciones. Watugonnado resuelve estos fallos combinando **reglas y habilidades de comportamiento** con **bloqueo determinista mediante hooks**:
 
-1. **Sin omisión de estructura**: Toda tarea multipaso comienza emparejándose con un playbook canónico y copiando sus pasos principales literalmente en una lista de verificación Todo visible.
+1. **Sin omisión de estructura**: Toda tarea multipaso comienza emparejándose con un SpellDeck canónico y copiando sus pasos principales literalmente en una lista de verificación Todo visible.
 2. **Sin omisiones silenciosas**: Nunca se borra un paso durante la tarea. Todos permanecen en el historial con uno de los 7 estados oficiales.
 3. **Sin alternativas silenciosas**: Cuando falla una herramienta crítica, llamada de modelo, delegación o comando, el hook de guardia (`watugonnado-guard.mjs`) detiene la ejecución de inmediato para evitar rodeos no autorizados.
-4. **Sin cierres sin pruebas**: Todo playbook termina con dos compuertas `(Mandatory: no skip)` —`Verify & Prove` y `Clean Up & Final Review / Delivery`— respaldadas por evidencia observable.
+4. **Sin cierres sin pruebas**: Todo SpellDeck termina con dos compuertas `(Mandatory: no skip)` —`Verify & Prove` y `Clean Up & Final Review / Delivery`— respaldadas por evidencia observable.
 
 ---
 
@@ -39,7 +39,7 @@ Los agentes de código con IA suelen saltarse la planificación, eliminar silenc
 
 | Capacidad | Descripción |
 | :--- | :--- |
-| **Enrutador de Playbooks (`watugonnado`)** | Enruta tareas de nuevas funciones, corrección de errores, refactorización, investigación/documentación y orquestación personalizada en playbooks de 5 pasos. |
+| **Enrutador de SpellDecks (`watugonnado`)** | Enruta tareas de nuevas funciones, corrección de errores, refactorización, investigación/documentación y orquestación personalizada en SpellDecks de 5 pasos. |
 | **Lista Todo persistente** | Muestra un encabezado de estado y la lista Markdown completa al inicio de cada respuesta activa, sincronizada con herramientas nativas (`TodoWrite`, `update_plan`). |
 | **Auditoría de 7 estados** | Registra `Completed`, `Skipped`, `Cancelled`, `Revised`, `In progress`, `Pending` y `Blocked` sin perder historial. |
 | **Modos de ejecución duales** | Funciona por defecto en modo `Step-by-Step` (aprobación del usuario antes de cada cambio de estado) con modo `Continuous` opcional. |
@@ -49,39 +49,39 @@ Los agentes de código con IA suelen saltarse la planificación, eliminar silenc
 
 ---
 
-## Los 5 Playbooks canónicos
+## Los 5 SpellDecks canónicos
 
-Antes de modificar archivos o ejecutar comandos que cambien el estado, el agente realiza un reconocimiento de solo lectura, selecciona el playbook adecuado y copia sus pasos principales literalmente en la lista Todo.
+Antes de modificar archivos o ejecutar comandos que cambien el estado, el agente realiza un reconocimiento de solo lectura, selecciona el SpellDeck adecuado y copia sus pasos principales literalmente en la lista Todo.
 
-### Playbook A — Implementación de funciones (`feature`)
+### SpellDeck A — Implementación de funciones (`feature`)
 1. `Context & Deep Comprehension`
 2. `Design & Impact Plan`
 3. `Implementation`
 4. `Verify & Prove` *(Mandatory: no skip)*
 5. `Clean Up & Final Review` *(Mandatory: no skip)*
 
-### Playbook B — Corrección de errores (`bugfix`)
+### SpellDeck B — Corrección de errores (`bugfix`)
 1. `Reproduce & Isolate Root Cause`
 2. `Minimal Fix & Regression Plan`
 3. `Apply Fix & Regression Guard`
 4. `Verify & Prove` *(Mandatory: no skip)*
 5. `Clean Up & Final Review` *(Mandatory: no skip)*
 
-### Playbook C — Refactorización (`refactor`)
+### SpellDeck C — Refactorización (`refactor`)
 1. `Baseline Behavior & Invariants`
 2. `Incremental Refactor Blueprint`
 3. `Structural Transformation`
 4. `Verify & Prove` *(Mandatory: no skip)*
 5. `Clean Up & Final Review` *(Mandatory: no skip)*
 
-### Playbook D — Investigación y documentación (`investigate`)
+### SpellDeck D — Investigación y documentación (`investigate`)
 1. `Scope & Source Inventory`
 2. `Deep Evidence Collection`
 3. `Structure & Draft Synthesis`
 4. `Verify & Prove` *(Mandatory: no skip)*
 5. `Clean Up & Final Delivery` *(Mandatory: no skip)*
 
-### Playbook E — Orquestación personalizada multifase (`custom`)
+### SpellDeck E — Orquestación personalizada multifase (`custom`)
 1. `Frame Goal & Definition of Done`
 2. `Design Workflow & Phase Breakdown`
 3. `Execute Phases Sequentially`
@@ -151,7 +151,7 @@ Watugonnado aplica la política estricta de **Sin alternativa silenciosa / Sin r
 
 ## Verificación basada en evidencias (`watugonnado-verify`)
 
-[`skills/watugonnado-verify/SKILL.md`](./skills/watugonnado-verify/SKILL.md) regula la fase obligatoria `Verify & Prove` en todos los playbooks.
+[`skills/watugonnado-verify/SKILL.md`](./skills/watugonnado-verify/SKILL.md) regula la fase obligatoria `Verify & Prove` en todos los SpellDecks.
 
 ### Jerarquía de verificación en 4 niveles
 

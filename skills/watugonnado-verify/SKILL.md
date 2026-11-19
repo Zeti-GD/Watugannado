@@ -12,7 +12,7 @@ Inspired by `pstack`'s `verify-and-ship` and `create-verification-skill`, `watug
 
 > **Saying "it is done" or "it compiles" is never proof. A step is only verified when backed by observable, falsifiable `(실측)` / `(measured)` evidence.**
 
-This phase carries **`(Mandatory: no skip)`** across every Watugonnado playbook and cannot be bypassed with `skip:`.
+This phase carries **`(Mandatory: no skip)`** across every Watugonnado SpellDeck and cannot be bypassed with `skip:`.
 
 ---
 

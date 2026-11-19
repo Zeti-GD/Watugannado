@@ -2,15 +2,15 @@
 name: watugonnado
 description: >-
   Use at the start of any multi-step coding, debugging, refactoring, research, or documentation task
-  to enforce pstack-style verbatim playbook Todo lists, 7-status audit trails (including Cancelled and
+  to enforce pstack-style verbatim SpellDeck Todo lists, 7-status audit trails (including Cancelled and
   Revised), step-by-step confirmation or continuous mode, universal Action Fail-Fast, pstack-style
   epistemic reply rules (measured/inferred/guess), and evidence-first completion across Antigravity,
   Claude Code, and Codex.
 ---
 
-# Watugonnado — Cross-Harness Playbook Router & Persistent Todo Workflow
+# Watugonnado — Cross-Harness SpellDeck Router & Persistent Todo Workflow
 
-`watugonnado` combines **`pstack`-style engineering playbooks, strict epistemic reporting, and auditable Todo lists** with **Step-by-Step Confirmation** (default), **Continuous Execution** (opt-in), and **Universal Action Fail-Fast**.
+`watugonnado` combines **`pstack`-style engineering SpellDecks, strict epistemic reporting, and auditable Todo lists** with **Step-by-Step Confirmation** (default), **Continuous Execution** (opt-in), and **Universal Action Fail-Fast**.
 
 Core principle: **"If you want to go fast, go deep first — keep the Todo audit trail visible on every turn, halt immediately when a critical action fails, and label every claim."**
 
@@ -18,17 +18,17 @@ Core principle: **"If you want to go fast, go deep first — keep the Todo audit
 
 ## 1. Workflow Lifecycle
 
-### Phase 1: Triage & Playbook Selection
+### Phase 1: Triage & SpellDeck Selection
 1. Perform read-only reconnaissance (reading target files, checking status, searching symbols) to ground your plan in real data rather than assumptions.
-2. Match the task to one of the canonical playbooks in **Section 2**.
-3. Copy the chosen playbook's top-level steps **verbatim** into the Todo list before adding task-specific sub-steps underneath them. Sync with the host's native todo tool (`TodoWrite` in Claude Code, `update_plan` in Codex) when present.
+2. Match the task to one of the canonical SpellDecks in **Section 2**.
+3. Copy the chosen SpellDeck's top-level steps **verbatim** into the Todo list before adding task-specific sub-steps underneath them. Sync with the host's native todo tool (`TodoWrite` in Claude Code, `update_plan` in Codex) when present.
 
 ### Phase 2: Mode Selection & Initial Presentation
 1. Set the execution mode:
    - **`Step-by-Step` (Default)**: Pause before executing each state-changing step to get explicit user confirmation.
    - **`Continuous` (Opt-In)**: Activated whenever the user says *"연속 진행"*, *"끝까지 해줘"*, *"run continuously"*, *"auto"*, or similar.
 2. Render the Status Header and the full Markdown Todo checklist at the very top of your response.
-3. If an optional playbook step is unnecessary from the start, **never omit it**; mark it immediately as `Skipped`:
+3. If an optional SpellDeck step is unnecessary from the start, **never omit it**; mark it immediately as `Skipped`:
    `- [ ] ~~N. <Step Title> — Skipped (skip: <concrete one-line reason>)~~`
    Steps marked **`(Mandatory: no skip)`** cannot be skipped.
 
@@ -54,39 +54,39 @@ Core principle: **"If you want to go fast, go deep first — keep the Todo audit
 
 ---
 
-## 2. Canonical Playbooks (Copy Verbatim)
+## 2. Canonical SpellDecks (Copy Verbatim)
 
 Translate the step titles into the user's reply language when rendering the checklist, while keeping the exact step sequence intact.
 
-### Playbook A — Feature Implementation (`feature`)
+### SpellDeck A — Feature Implementation (`feature`)
 1. `Context & Deep Comprehension` *(컨텍스트 및 코드 심층 파악)*
 2. `Design & Impact Plan` *(설계 및 영향 범위 계획)*
 3. `Implementation` *(구현)*
 4. `Verify & Prove` *(검증 및 증거 확인 — Mandatory: no skip)*
 5. `Clean Up & Final Review` *(워크스페이스 정리 및 최종 보고 — Mandatory: no skip)*
 
-### Playbook B — Bug Fix (`bugfix`)
+### SpellDeck B — Bug Fix (`bugfix`)
 1. `Reproduce & Isolate Root Cause` *(문제 재현 및 근본 원인 격리)*
 2. `Minimal Fix & Regression Plan` *(최소 수정 및 회귀 방지 계획)*
 3. `Apply Fix & Regression Guard` *(수정 적용 및 회귀 방지 장치 추가)*
 4. `Verify & Prove` *(검증 및 증거 확인 — Mandatory: no skip)*
 5. `Clean Up & Final Review` *(워크스페이스 정리 및 최종 보고 — Mandatory: no skip)*
 
-### Playbook C — Refactoring (`refactor`)
+### SpellDeck C — Refactoring (`refactor`)
 1. `Baseline Behavior & Invariants` *(기존 동작 기준선 및 불변 조건 확인)*
 2. `Incremental Refactor Blueprint` *(점진적 리팩토링 설계)*
 3. `Structural Transformation` *(구조 변환 수행)*
 4. `Verify & Prove` *(동작 동치성 검증 및 증거 확인 — Mandatory: no skip)*
 5. `Clean Up & Final Review` *(워크스페이스 정리 및 최종 보고 — Mandatory: no skip)*
 
-### Playbook D — Investigation, Research & Documentation (`investigate`)
+### SpellDeck D — Investigation, Research & Documentation (`investigate`)
 1. `Scope & Source Inventory` *(조사 범위 및 소스 목록 확인)*
 2. `Deep Evidence Collection` *(근거 데이터 및 세부 맥락 수집)*
 3. `Structure & Draft Synthesis` *(구조 설계 및 본문 작성)*
 4. `Verify & Prove` *(사실 관계·누락·링크 검증 — Mandatory: no skip)*
 5. `Clean Up & Final Delivery` *(최종 산출물 점검 및 전달 — Mandatory: no skip)*
 
-### Playbook E — Custom / Multi-Phase Orchestration (`custom`)
+### SpellDeck E — Custom / Multi-Phase Orchestration (`custom`)
 1. `Frame Goal & Definition of Done` *(목표 및 완료 조건 정의)*
 2. `Design Workflow & Phase Breakdown` *(세부 단계 및 워크플로 설계)*
 3. `Execute Phases Sequentially` *(단계별 순차 실행)*

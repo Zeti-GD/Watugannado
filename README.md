@@ -6,7 +6,7 @@
 
 > *"If you want to go fast, go deep first — keep the Todo audit trail visible on every turn, halt immediately when a critical action fails, and label every claim."*
 
-Inspired by `pstack`-style engineering rigor, **Watugonnado** (`v1.0.0`) enforces structured playbooks, transparent progress tracking, hard runtime Fail-Fast hooks, and falsifiable verification gates across multiple AI coding agents.
+Inspired by `pstack`-style engineering rigor, **Watugonnado** (`v1.0.0`) enforces structured SpellDecks, transparent progress tracking, hard runtime Fail-Fast hooks, and falsifiable verification gates across multiple AI coding agents.
 
 ---
 
@@ -14,7 +14,7 @@ Inspired by `pstack`-style engineering rigor, **Watugonnado** (`v1.0.0`) enforce
 
 - [Why Watugonnado?](#why-watugonnado)
 - [Core Capabilities](#core-capabilities)
-- [Canonical Playbooks](#canonical-playbooks)
+- [Canonical SpellDecks](#canonical-spelldecks)
 - [7-Status Immutable Audit Trail](#7-status-immutable-audit-trail)
 - [Execution Modes: Step-by-Step vs. Continuous](#execution-modes-step-by-step-vs-continuous)
 - [Universal Action Fail-Fast & Guard Hook](#universal-action-fail-fast--guard-hook)
@@ -28,10 +28,10 @@ Inspired by `pstack`-style engineering rigor, **Watugonnado** (`v1.0.0`) enforce
 
 AI coding agents often skip planning, silently drop failed or inconvenient steps, retry failing tools blindly, or claim a task is complete without running checks. Watugonnado solves these failure modes through both **behavioral rules/skills** and **deterministic hook enforcement**:
 
-1. **No skipped structure**: Every multi-step task starts by matching a canonical playbook and copying its top-level steps verbatim into a visible Todo checklist.
+1. **No skipped structure**: Every multi-step task starts by matching a canonical SpellDeck and copying its top-level steps verbatim into a visible Todo checklist.
 2. **No silent omissions**: Steps are never deleted mid-task. Every step remains in the audit trail with one of 7 explicit statuses.
 3. **No silent fallbacks**: When a critical tool, model call, delegation, or command fails, the runtime guard hook (`watugonnado-guard.mjs`) halts execution immediately instead of letting the agent work around the failure silently.
-4. **No unverified "done" claims**: Every playbook ends with two `(Mandatory: no skip)` gates—`Verify & Prove` and `Clean Up & Final Review / Delivery`—backed by concrete execution evidence.
+4. **No unverified "done" claims**: Every SpellDeck ends with two `(Mandatory: no skip)` gates—`Verify & Prove` and `Clean Up & Final Review / Delivery`—backed by concrete execution evidence.
 
 ---
 
@@ -39,7 +39,7 @@ AI coding agents often skip planning, silently drop failed or inconvenient steps
 
 | Capability | Description |
 | :--- | :--- |
-| **Playbook Router (`watugonnado`)** | Routes feature, bugfix, refactoring, research/docs, and custom orchestration tasks into standardized 5-step playbooks. |
+| **SpellDeck Router (`watugonnado`)** | Routes feature, bugfix, refactoring, research/docs, and custom orchestration tasks into standardized 5-step SpellDecks. |
 | **Persistent Todo Display** | Renders a live Status Header and full Markdown checklist at the top of every reply while work is active, synced with host trackers (`TodoWrite`, `update_plan`). |
 | **7-Status Audit Trail** | Tracks `Completed`, `Skipped`, `Cancelled`, `Revised`, `In progress`, `Pending`, and `Blocked` without deleting history. |
 | **Dual Execution Modes** | Runs in `Step-by-Step` mode (user confirmation before each state-changing step) by default, with opt-in `Continuous` mode. |
@@ -49,39 +49,39 @@ AI coding agents often skip planning, silently drop failed or inconvenient steps
 
 ---
 
-## Canonical Playbooks
+## Canonical SpellDecks
 
-Before modifying files or running state-changing commands, the agent performs read-only reconnaissance, selects the matching playbook, and copies its top-level steps verbatim into the checklist.
+Before modifying files or running state-changing commands, the agent performs read-only reconnaissance, selects the matching SpellDeck, and copies its top-level steps verbatim into the checklist.
 
-### Playbook A — Feature Implementation (`feature`)
+### SpellDeck A — Feature Implementation (`feature`)
 1. `Context & Deep Comprehension`
 2. `Design & Impact Plan`
 3. `Implementation`
 4. `Verify & Prove` *(Mandatory: no skip)*
 5. `Clean Up & Final Review` *(Mandatory: no skip)*
 
-### Playbook B — Bug Fix (`bugfix`)
+### SpellDeck B — Bug Fix (`bugfix`)
 1. `Reproduce & Isolate Root Cause`
 2. `Minimal Fix & Regression Plan`
 3. `Apply Fix & Regression Guard`
 4. `Verify & Prove` *(Mandatory: no skip)*
 5. `Clean Up & Final Review` *(Mandatory: no skip)*
 
-### Playbook C — Refactoring (`refactor`)
+### SpellDeck C — Refactoring (`refactor`)
 1. `Baseline Behavior & Invariants`
 2. `Incremental Refactor Blueprint`
 3. `Structural Transformation`
 4. `Verify & Prove` *(Mandatory: no skip)*
 5. `Clean Up & Final Review` *(Mandatory: no skip)*
 
-### Playbook D — Investigation, Research & Documentation (`investigate`)
+### SpellDeck D — Investigation, Research & Documentation (`investigate`)
 1. `Scope & Source Inventory`
 2. `Deep Evidence Collection`
 3. `Structure & Draft Synthesis`
 4. `Verify & Prove` *(Mandatory: no skip)*
 5. `Clean Up & Final Delivery` *(Mandatory: no skip)*
 
-### Playbook E — Custom / Multi-Phase Orchestration (`custom`)
+### SpellDeck E — Custom / Multi-Phase Orchestration (`custom`)
 1. `Frame Goal & Definition of Done`
 2. `Design Workflow & Phase Breakdown`
 3. `Execute Phases Sequentially`
@@ -92,7 +92,7 @@ Before modifying files or running state-changing commands, the agent performs re
 
 ## 7-Status Immutable Audit Trail
 
-Once a playbook step or sub-step is registered, it is never silently removed. At most **one** top-level step (and one sub-step under it) may be `In progress` at any time.
+Once a SpellDeck step or sub-step is registered, it is never silently removed. At most **one** top-level step (and one sub-step under it) may be `In progress` at any time.
 
 | Status | Format | When Used |
 | :--- | :--- | :--- |
@@ -151,7 +151,7 @@ Watugonnado enforces a strict **No Silent Fallback / No Blind Retry** policy bot
 
 ## Evidence-First Verification (`watugonnado-verify`)
 
-[`skills/watugonnado-verify/SKILL.md`](./skills/watugonnado-verify/SKILL.md) governs the mandatory `Verify & Prove` phase across every playbook.
+[`skills/watugonnado-verify/SKILL.md`](./skills/watugonnado-verify/SKILL.md) governs the mandatory `Verify & Prove` phase across every SpellDeck.
 
 ### 4-Level Verification Hierarchy
 
@@ -198,7 +198,7 @@ Watugonnado/
 │   └── AGENTS.md                   # Core workflow, audit trail, fail-fast & reply rules
 ├── skills/
 │   ├── watugonnado/
-│   │   └── SKILL.md                # Main playbook router & persistent Todo workflow skill
+│   │   └── SKILL.md                # Main SpellDeck router & persistent Todo workflow skill
 │   └── watugonnado-verify/
 │       └── SKILL.md                # Mandatory 4-level evidence-first verification skill
 ├── hooks.json                      # Antigravity hook definitions

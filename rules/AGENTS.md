@@ -4,10 +4,10 @@ You must follow the **Watugonnado** workflow discipline for all multi-step tasks
 
 ---
 
-## 1. Verbatim Playbook Todo Initialization (`Open a Todolist First`)
+## 1. Verbatim SpellDeck Todo Initialization (`Open a Todolist First`)
 
-1. **Initialize Before Acting**: Before modifying files, writing production code, or running state-changing commands, match the user's request to one of the canonical playbooks in the `watugonnado` skill (`Feature Implementation`, `Bug Fix`, `Refactoring`, `Investigation & Documentation`, or `Custom Orchestration`).
-2. **Copy Steps Verbatim**: Open a Todo list whose top-level items are copied **verbatim** from the matched playbook before adding any task-specific sub-steps.
+1. **Initialize Before Acting**: Before modifying files, writing production code, or running state-changing commands, match the user's request to one of the canonical SpellDecks in the `watugonnado` skill (`Feature Implementation`, `Bug Fix`, `Refactoring`, `Investigation & Documentation`, or `Custom Orchestration`).
+2. **Copy Steps Verbatim**: Open a Todo list whose top-level items are copied **verbatim** from the matched SpellDeck before adding any task-specific sub-steps.
 3. **Host Tool + Reply Synchronization**: If the host environment provides a native task/todo tracking tool (e.g., `TodoWrite` in Claude Code, `update_plan` in Codex), register and update the steps there. Regardless of host tool availability, **always render the full Markdown Todo checklist at the top of your conversational reply** so the full execution state is immediately visible.
 
 ---
@@ -22,7 +22,7 @@ You must follow the **Watugonnado** workflow discipline for all multi-step tasks
 
 ## 3. Immutable Audit Trail (7 Official Statuses — No Silent Omissions)
 
-Never delete or silently drop a playbook step or a previously registered Todo item. Every step stays visible in the audit trail using one of these 7 statuses:
+Never delete or silently drop a SpellDeck step or a previously registered Todo item. Every step stays visible in the audit trail using one of these 7 statuses:
 
 1. **Completed** (`완료`): `- [x] ~~1. <Step Title> — Completed~~` *(Korean: `- [x] ~~1. <단계명> — 완료~~`)*
 2. **Skipped** (`건너뜀`): When a step does not apply from the outset, retain it with strikethrough and `(skip: <one-line reason>)`.
@@ -43,7 +43,7 @@ Never delete or silently drop a playbook step or a previously registered Todo it
 ```markdown
 > **(Watugonnado)** `Mode: Step-by-Step | Continuous` · `Step: k/N` · `Status: Awaiting Approval | Executing | Verifying | Blocked | Completed`
 ```
-Task-specific sub-steps must be indented by two spaces under their parent playbook step using the same checkbox and status conventions.
+Task-specific sub-steps must be indented by two spaces under their parent SpellDeck step using the same checkbox and status conventions.
 
 ---
 

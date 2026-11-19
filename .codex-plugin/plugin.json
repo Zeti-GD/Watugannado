@@ -1,12 +1,12 @@
 {
   "name": "Watugonnado",
   "version": "1.0.0",
-  "description": "pstack-inspired step-by-step engineering workflow and persistent Todo tracker with verbatim playbooks, no-silent-omission skip tracking, step-by-step approval or continuous execution modes, and evidence-first verification.",
+  "description": "pstack-inspired step-by-step engineering workflow and persistent Todo tracker with verbatim SpellDecks, no-silent-omission skip tracking, step-by-step approval or continuous execution modes, and evidence-first verification.",
   "skills": "./skills/",
   "interface": {
     "displayName": "Watugonnado",
     "shortDescription": "pstack-style persistent Todo tracker, step-by-step approval, and evidence-first verification",
-    "longDescription": "Enforces pstack-style verbatim playbook Todo lists, persistent checklist rendering on every turn while work is in progress, step-by-step confirmation with optional continuous mode, and proof-driven verification via watugonnado and watugonnado-verify skills.",
+    "longDescription": "Enforces pstack-style verbatim SpellDeck Todo lists, persistent checklist rendering on every turn while work is in progress, step-by-step confirmation with optional continuous mode, and proof-driven verification via watugonnado and watugonnado-verify skills.",
     "category": "Productivity",
     "capabilities": [
       "Interactive",

@@ -6,7 +6,7 @@
 
 > *"빠르게 가고 싶다면 먼저 깊이 들어가라 — 매 턴마다 Todo 감사 추적을 유지하고, 핵심 행동이 실패하면 즉시 중단하며, 모든 주장에 근거 라벨을 붙여라."*
 
-`pstack` 스타일의 엔지니어링 규율에서 영감을 받은 **Watugonnado** (`v1.0.0`)는 여러 AI 코딩 에이전트 환경에서 표준화된 플레이북, 투명한 진행 상태 추적, 런타임 Fail-Fast 훅, 그리고 반증 가능한 검증 게이트를 강제합니다.
+`pstack` 스타일의 엔지니어링 규율에서 영감을 받은 **Watugonnado** (`v1.0.0`)는 여러 AI 코딩 에이전트 환경에서 표준화된 스펠덱(SpellDeck), 투명한 진행 상태 추적, 런타임 Fail-Fast 훅, 그리고 반증 가능한 검증 게이트를 강제합니다.
 
 ---
 
@@ -14,7 +14,7 @@
 
 - [왜 Watugonnado인가?](#왜-watugonnado인가)
 - [핵심 기능](#핵심-기능)
-- [5가지 표준 플레이북](#5가지-표준-플레이북)
+- [5가지 표준 스펠덱(SpellDeck)](#5가지-표준-스펠덱spelldeck)
 - [7가지 상태 기반 불변 감사 추적](#7가지-상태-기반-불변-감사-추적)
 - [실행 모드: 단계별 승인(Step-by-Step) vs 연속 진행(Continuous)](#실행-모드-단계별-승인step-by-step-vs-연속-진행continuous)
 - [범용 즉시 중단(Universal Action Fail-Fast) 및 가드 훅](#범용-즉시-중단universal-action-fail-fast-및-가드-훅)
@@ -28,10 +28,10 @@
 
 AI 코딩 에이전트는 종종 계획 단계를 건너뛰거나, 실패했거나 번거로운 단계를 조용히 삭제하고, 실패하는 도구를 무작정 재시도하며, 실제 확인 없이 작업이 완료되었다고 보고합니다. Watugonnado는 **행동 규칙·스킬**과 **결정론적 훅(Hook) 강제**를 결합해 이러한 문제를 해결합니다.
 
-1. **구조 누락 방지**: 모든 다단계 작업은 먼저 5가지 표준 플레이북 중 하나에 매칭한 뒤, 최상위 단계를 원문 그대로 Todo 체크리스트에 복사하여 시작합니다.
+1. **구조 누락 방지**: 모든 다단계 작업은 먼저 5가지 표준 스펠덱(SpellDeck) 중 하나에 매칭한 뒤, 최상위 단계를 원문 그대로 Todo 체크리스트에 복사하여 시작합니다.
 2. **은폐 없는 감사 추적**: 작업 도중 단계를 임의로 삭제하거나 생략하지 않으며, 모든 항목을 7가지 공식 상태 중 하나로 기록해 유지합니다.
 3. **임의 우회 차단**: 핵심 도구, 모델 호출, 서브에이전트 위임, 명령 실행이 실패하면 런타임 가드 훅(`watugonnado-guard.mjs`)이 즉시 실행을 중단해 에이전트가 임의로 우회하지 못하게 막습니다.
-4. **근거 없는 완료 선언 금지**: 모든 플레이북의 마지막 두 단계(`검증 및 증거 확인`, `워크스페이스 정리 및 최종 보고/전달`)는 `(Mandatory: no skip)`으로 지정되어 있으며 실제 실행 증거 없이는 완료 처리할 수 없습니다.
+4. **근거 없는 완료 선언 금지**: 모든 스펠덱의 마지막 두 단계(`검증 및 증거 확인`, `워크스페이스 정리 및 최종 보고/전달`)는 `(Mandatory: no skip)`으로 지정되어 있으며 실제 실행 증거 없이는 완료 처리할 수 없습니다.
 
 ---
 
@@ -39,7 +39,7 @@ AI 코딩 에이전트는 종종 계획 단계를 건너뛰거나, 실패했거�
 
 | 기능 | 설명 |
 | :--- | :--- |
-| **플레이북 라우터 (`watugonnado`)** | 기능 구현, 버그 수정, 리팩토링, 조사·문서화, 커스텀 오케스트레이션 작업을 표준 5단계 플레이북으로 연결합니다. |
+| **스펠덱 라우터 (`watugonnado`)** | 기능 구현, 버그 수정, 리팩토링, 조사·문서화, 커스텀 오케스트레이션 작업을 표준 5단계 스펠덱으로 연결합니다. |
 | **영구 Todo 체크리스트 출력** | 작업이 진행 중일 때 매 응답 최상단에 상태 헤더와 전체 Markdown 체크리스트를 출력하며 호스트 도구(`TodoWrite`, `update_plan`)와 동기화합니다. |
 | **7가지 상태 감사 추적** | `완료`, `건너뜀`, `취소됨`, `변경됨`, `진행 중`, `대기`, `차단됨` 상태로 작업 이력을 보존합니다. |
 | **이중 실행 모드** | 기본 `Step-by-Step` 모드(상태 변경 단계마다 사용자 승인 대기)와 선택형 `Continuous` 모드를 제공합니다. |
@@ -49,39 +49,39 @@ AI 코딩 에이전트는 종종 계획 단계를 건너뛰거나, 실패했거�
 
 ---
 
-## 5가지 표준 플레이북
+## 5가지 표준 스펠덱(SpellDeck)
 
-파일을 수정하거나 상태를 변경하는 명령을 실행하기 전에, 에이전트는 먼저 읽기 전용 정찰을 수행한 뒤 작업 성격에 맞는 플레이북을 선택하여 최상위 단계를 원문 그대로 Todo 리스트에 등록합니다.
+파일을 수정하거나 상태를 변경하는 명령을 실행하기 전에, 에이전트는 먼저 읽기 전용 정찰을 수행한 뒤 작업 성격에 맞는 스펠덱을 선택하여 최상위 단계를 원문 그대로 Todo 리스트에 등록합니다.
 
-### 플레이북 A — 기능 구현 (`feature`)
+### 스펠덱 A — 기능 구현 (`feature`)
 1. `컨텍스트 및 코드 심층 파악` (`Context & Deep Comprehension`)
 2. `설계 및 영향 범위 계획` (`Design & Impact Plan`)
 3. `구현` (`Implementation`)
 4. `검증 및 증거 확인` (`Verify & Prove` — *Mandatory: no skip*)
 5. `워크스페이스 정리 및 최종 보고` (`Clean Up & Final Review` — *Mandatory: no skip*)
 
-### 플레이북 B — 버그 수정 (`bugfix`)
+### 스펠덱 B — 버그 수정 (`bugfix`)
 1. `문제 재현 및 근본 원인 격리` (`Reproduce & Isolate Root Cause`)
 2. `최소 수정 및 회귀 방지 계획` (`Minimal Fix & Regression Plan`)
 3. `수정 적용 및 회귀 방지 장치 추가` (`Apply Fix & Regression Guard`)
 4. `검증 및 증거 확인` (`Verify & Prove` — *Mandatory: no skip*)
 5. `워크스페이스 정리 및 최종 보고` (`Clean Up & Final Review` — *Mandatory: no skip*)
 
-### 플레이북 C — 리팩토링 (`refactor`)
+### 스펠덱 C — 리팩토링 (`refactor`)
 1. `기존 동작 기준선 및 불변 조건 확인` (`Baseline Behavior & Invariants`)
 2. `점진적 리팩토링 설계` (`Incremental Refactor Blueprint`)
 3. `구조 변환 수행` (`Structural Transformation`)
 4. `동작 동치성 검증 및 증거 확인` (`Verify & Prove` — *Mandatory: no skip*)
 5. `워크스페이스 정리 및 최종 보고` (`Clean Up & Final Review` — *Mandatory: no skip*)
 
-### 플레이북 D — 조사·리서치·문서화 (`investigate`)
+### 스펠덱 D — 조사·리서치·문서화 (`investigate`)
 1. `조사 범위 및 소스 목록 확인` (`Scope & Source Inventory`)
 2. `근거 데이터 및 세부 맥락 수집` (`Deep Evidence Collection`)
 3. `구조 설계 및 본문 작성` (`Structure & Draft Synthesis`)
 4. `사실 관계·누락·링크 검증` (`Verify & Prove` — *Mandatory: no skip*)
 5. `최종 산출물 점검 및 전달` (`Clean Up & Final Delivery` — *Mandatory: no skip*)
 
-### 플레이북 E — 커스텀 다단계 오케스트레이션 (`custom`)
+### 스펠덱 E — 커스텀 다단계 오케스트레이션 (`custom`)
 1. `목표 및 완료 조건 정의` (`Frame Goal & Definition of Done`)
 2. `세부 단계 및 워크플로 설계` (`Design Workflow & Phase Breakdown`)
 3. `단계별 순차 실행` (`Execute Phases Sequentially`)
@@ -92,7 +92,7 @@ AI 코딩 에이전트는 종종 계획 단계를 건너뛰거나, 실패했거�
 
 ## 7가지 상태 기반 불변 감사 추적
 
-한번 등록된 플레이북 단계나 하위 단계는 절대 조용히 삭제하지 않습니다. 동시에 `진행 중` 상태를 가질 수 있는 최상위 단계(및 그 하위 단계)는 최대 **1개**로 제한됩니다.
+한번 등록된 스펠덱 단계나 하위 단계는 절대 조용히 삭제하지 않습니다. 동시에 `진행 중` 상태를 가질 수 있는 최상위 단계(및 그 하위 단계)는 최대 **1개**로 제한됩니다.
 
 | 상태 | 표기 형식 | 사용 시점 |
 | :--- | :--- | :--- |
@@ -151,7 +151,7 @@ Watugonnado는 규칙 문서([`rules/AGENTS.md`](./rules/AGENTS.md))와 런타�
 
 ## 증거 우선 검증 (`watugonnado-verify`)
 
-[`skills/watugonnado-verify/SKILL.md`](./skills/watugonnado-verify/SKILL.md)는 모든 플레이북의 필수 관문인 `검증 및 증거 확인` 단계를 담당합니다.
+[`skills/watugonnado-verify/SKILL.md`](./skills/watugonnado-verify/SKILL.md)는 모든 스펠덱의 필수 관문인 `검증 및 증거 확인` 단계를 담당합니다.
 
 ### 4단계 검증 계층
 
@@ -198,7 +198,7 @@ Watugonnado/
 │   └── AGENTS.md                   # 워크플로, 감사 추적, Fail-Fast, 응답 규칙 정의
 ├── skills/
 │   ├── watugonnado/
-│   │   └── SKILL.md                # 메인 플레이북 라우터 및 영구 Todo 워크플로 스킬
+│   │   └── SKILL.md                # 메인 스펠덱 라우터 및 영구 Todo 워크플로 스킬
 │   └── watugonnado-verify/
 │       └── SKILL.md                # 필수 4단계 증거 우선 검증 스킬
 ├── hooks.json                      # Antigravity 훅 설정
