@@ -252,8 +252,7 @@ function writeEmergencyAbort(abortFile, abortObj) {
   if (!emPath) return { ok: false, error: "Emergency path unavailable" };
   try {
     fs.mkdirSync(path.dirname(emPath), { recursive: true });
-    fs.writeFileSync(emPath, JSON.stringify(abortObj), "utf8");
-    return { ok: true, error: null };
+    return atomicWriteJson(emPath, abortObj);
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };
   }
@@ -264,6 +263,8 @@ function defaultState() {
     failFastRequested: false,
     consecutiveFailures: 0,
     seenToolIds: [],
+    activePromptToolKeys: [],
+    retiredToolKeys: [],
     lang: "ko",
     promptHash: "",
     retiredPromptHashes: [],
@@ -281,10 +282,15 @@ function loadState(filePath) {
   if (!filePath) return { ...defaultState(), stateCorrupted: true };
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, ""));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ...defaultState(), stateCorrupted: true };
+    }
     return {
       failFastRequested: Boolean(parsed.failFastRequested),
       consecutiveFailures: Number(parsed.consecutiveFailures) || 0,
       seenToolIds: Array.isArray(parsed.seenToolIds) ? parsed.seenToolIds : [],
+      activePromptToolKeys: Array.isArray(parsed.activePromptToolKeys) ? parsed.activePromptToolKeys : [],
+      retiredToolKeys: Array.isArray(parsed.retiredToolKeys) ? parsed.retiredToolKeys : [],
       lang: parsed.lang === "en" ? "en" : "ko",
       promptHash: typeof parsed.promptHash === "string" ? parsed.promptHash : "",
       retiredPromptHashes: Array.isArray(parsed.retiredPromptHashes) ? parsed.retiredPromptHashes : [],
@@ -294,7 +300,7 @@ function loadState(filePath) {
       promptSeq: Number(parsed.promptSeq) || 0,
       pendingAbort: parsed.pendingAbort && typeof parsed.pendingAbort === "object" ? parsed.pendingAbort : null,
       clearFailedError: typeof parsed.clearFailedError === "string" ? parsed.clearFailedError : "",
-      stateCorrupted: false,
+      stateCorrupted: Boolean(parsed.stateCorrupted),
     };
   } catch (err) {
     if (err && err.code === "ENOENT") {
@@ -721,6 +727,18 @@ function retireAntigravityPrompt(state, newHash) {
   if (state.promptHash && state.promptHash !== newHash && !state.retiredPromptHashes.includes(state.promptHash)) {
     state.retiredPromptHashes = [...state.retiredPromptHashes.slice(-15), state.promptHash];
   }
+  for (const k of state.activePromptToolKeys) {
+    if (k && !state.retiredToolKeys.includes(k)) {
+      state.retiredToolKeys = [...state.retiredToolKeys.slice(-31), k];
+    }
+  }
+  state.activePromptToolKeys = [];
+}
+
+function getAntigravityToolKey(payload) {
+  const toolName = String(payload.toolCall?.name || "");
+  const toolId = String(payload.toolCall?.id || "");
+  return toolId || (typeof payload.stepIdx === "number" ? `step:${payload.stepIdx}:${toolName}` : "");
 }
 
 function handleAntigravity(event, payload, stateFile, abortFile, state, ioError) {
@@ -780,6 +798,14 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
       out({ decision: "deny", reason: pending.reason });
       return;
     }
+    const toolKey = getAntigravityToolKey(payload);
+    if (toolKey && !state.stateCorrupted) {
+      state.retiredToolKeys = state.retiredToolKeys.filter((k) => k !== toolKey);
+      if (!state.activePromptToolKeys.includes(toolKey)) {
+        state.activePromptToolKeys = [...state.activePromptToolKeys.slice(-31), toolKey];
+        atomicWriteJson(stateFile, state);
+      }
+    }
     out({ decision: "allow" });
     return;
   }
@@ -819,9 +845,8 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
 
   if (event === "PostToolUse") {
     const toolName = String(payload.toolCall?.name || "");
-    const toolId = String(payload.toolCall?.id || "");
-    const dedupKey = toolId || (typeof payload.stepIdx === "number" ? `step:${payload.stepIdx}:${toolName}` : "");
-    if (dedupKey && state.seenToolIds.includes(dedupKey)) {
+    const dedupKey = getAntigravityToolKey(payload);
+    if (dedupKey && (state.seenToolIds.includes(dedupKey) || state.retiredToolKeys.includes(dedupKey))) {
       out({});
       return;
     }
@@ -879,6 +904,9 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
       process.stderr.write(
         `Watugonnado failed to persist state fallback: ${saved.error}; emergency=${emRes.ok}\n`
       );
+      if (!emRes.ok) {
+        process.exit(1);
+      }
     }
     out({});
     return;
@@ -926,18 +954,18 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
   const incomingTurnId = typeof payload.turn_id === "string" ? payload.turn_id : "";
 
   if (event === "PreToolUse") {
-    if (incomingTurnId && state.retiredTurnIds.includes(incomingTurnId)) {
-      out({});
-      return;
-    }
-    if (incomingTurnId && state.lastObservedTurnId !== incomingTurnId && !state.activeTurnId) {
-      state.lastObservedTurnId = incomingTurnId;
-      atomicWriteJson(stateFile, state);
-    }
     const pending = resolvePendingAbort(abortFile, state, incomingTurnId);
     if (pending) {
       process.stderr.write(pending.reason + "\n");
       process.exit(2);
+    }
+    if (incomingTurnId && state.retiredTurnIds.includes(incomingTurnId)) {
+      out({});
+      return;
+    }
+    if (incomingTurnId && !state.stateCorrupted && state.lastObservedTurnId !== incomingTurnId && !state.activeTurnId) {
+      state.lastObservedTurnId = incomingTurnId;
+      atomicWriteJson(stateFile, state);
     }
     out({});
     return;
