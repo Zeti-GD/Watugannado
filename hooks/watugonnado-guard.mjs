@@ -31,6 +31,10 @@ const BENIGN_SINGLE_PROBES = new Set([
 const PURE_ECHO_CMDS = new Set(["echo", "printf", "write-output", "write-host"]);
 const MAX_ROLLOUT_SCAN_BYTES = 8 * 1024 * 1024;
 const ROLLOUT_CHUNK_BYTES = 65_536;
+const MAX_TOOL_KEY_HISTORY = 2048;
+const LOCK_STALE_MS = 5000;
+const LOCK_WAIT_MS = 1000;
+const LOCK_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
 
 const EN_DIRECTIVE_RE =
   /\b(?:reply|respond|answer|write)\s+in\s+english\b|\benglish\s+(?:only|please)\b|영어로\s*(?:답변|대답|작성|말해)/i;
@@ -307,6 +311,53 @@ function loadState(filePath) {
       return defaultState();
     }
     return { ...defaultState(), stateCorrupted: true };
+  }
+}
+
+function sleepMs(ms) {
+  Atomics.wait(LOCK_SLEEP_BUF, 0, 0, ms);
+}
+
+function withSessionLock(stateFile, fn) {
+  if (!stateFile) return fn();
+  const lockPath = `${stateFile}.lock`;
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  let acquired = false;
+  while (!acquired) {
+    try {
+      const fd = fs.openSync(lockPath, "wx");
+      fs.closeSync(fd);
+      acquired = true;
+    } catch (err) {
+      if (!err || err.code !== "EEXIST") {
+        // Directory unwritable or locking unsupported; let handler inspect ioError/write failures
+        return fn();
+      }
+      try {
+        const st = fs.statSync(lockPath);
+        if (Date.now() - st.mtimeMs > LOCK_STALE_MS) {
+          fs.unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        // Lock disappeared or unreadable; retry briefly
+      }
+      if (Date.now() >= deadline) {
+        break;
+      }
+      sleepMs(10);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    if (acquired) {
+      try {
+        fs.unlinkSync(lockPath);
+      } catch {
+        // Ignore lock cleanup failure
+      }
+    }
   }
 }
 
@@ -729,7 +780,7 @@ function retireAntigravityPrompt(state, newHash) {
   }
   for (const k of state.activePromptToolKeys) {
     if (k && !state.retiredToolKeys.includes(k)) {
-      state.retiredToolKeys = [...state.retiredToolKeys.slice(-31), k];
+      state.retiredToolKeys = [...state.retiredToolKeys.slice(-(MAX_TOOL_KEY_HISTORY - 1)), k];
     }
   }
   state.activePromptToolKeys = [];
@@ -800,10 +851,27 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
     }
     const toolKey = getAntigravityToolKey(payload);
     if (toolKey && !state.stateCorrupted) {
-      state.retiredToolKeys = state.retiredToolKeys.filter((k) => k !== toolKey);
-      if (!state.activePromptToolKeys.includes(toolKey)) {
-        state.activePromptToolKeys = [...state.activePromptToolKeys.slice(-31), toolKey];
-        atomicWriteJson(stateFile, state);
+      const fresh = loadState(stateFile);
+      if (fresh.stateCorrupted) {
+        const freshPending = resolvePendingAbort(abortFile, fresh);
+        if (freshPending) {
+          out({ decision: "deny", reason: freshPending.reason });
+          return;
+        }
+      } else if (fresh.promptSeq === state.promptSeq) {
+        const freshPending = resolvePendingAbort(abortFile, fresh);
+        if (freshPending) {
+          out({ decision: "deny", reason: freshPending.reason });
+          return;
+        }
+        fresh.retiredToolKeys = fresh.retiredToolKeys.filter((k) => k !== toolKey);
+        if (!fresh.activePromptToolKeys.includes(toolKey)) {
+          fresh.activePromptToolKeys = [
+            ...fresh.activePromptToolKeys.slice(-(MAX_TOOL_KEY_HISTORY - 1)),
+            toolKey,
+          ];
+          atomicWriteJson(stateFile, fresh);
+        }
       }
     }
     out({ decision: "allow" });
@@ -964,8 +1032,11 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
       return;
     }
     if (incomingTurnId && !state.stateCorrupted && state.lastObservedTurnId !== incomingTurnId && !state.activeTurnId) {
-      state.lastObservedTurnId = incomingTurnId;
-      atomicWriteJson(stateFile, state);
+      const fresh = loadState(stateFile);
+      if (!fresh.stateCorrupted && fresh.promptSeq === state.promptSeq && !fresh.activeTurnId && fresh.lastObservedTurnId !== incomingTurnId) {
+        fresh.lastObservedTurnId = incomingTurnId;
+        atomicWriteJson(stateFile, fresh);
+      }
     }
     out({});
     return;
@@ -1080,13 +1151,15 @@ function main() {
   const sessionId = payload.conversationId || payload.session_id || "";
   const { stateFile, ioError } = getStateFile(host, sessionId);
   const abortFile = getAbortFile(stateFile);
-  const state = loadState(stateFile);
 
-  if (host === "antigravity") {
-    handleAntigravity(event, payload, stateFile, abortFile, state, ioError);
-  } else {
-    handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, ioError);
-  }
+  withSessionLock(stateFile, () => {
+    const state = loadState(stateFile);
+    if (host === "antigravity") {
+      handleAntigravity(event, payload, stateFile, abortFile, state, ioError);
+    } else {
+      handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, ioError);
+    }
+  });
 }
 
 main();
