@@ -1,0 +1,30 @@
+{
+  "watugonnado-fail-fast": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/watugonnado-guard.mjs --host=antigravity --event=PreInvocation",
+        "timeout": 10
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/watugonnado-guard.mjs --host=antigravity --event=PostToolUse",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/watugonnado-guard.mjs --host=antigravity --event=PostInvocation",
+        "timeout": 10
+      }
+    ]
+  }
+}

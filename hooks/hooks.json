@@ -1,0 +1,51 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('path'),u=require('url');const r=process.env.CLAUDE_PLUGIN_ROOT||process.env.PLUGIN_ROOT||'.';import(u.pathToFileURL(p.join(r,'hooks','watugonnado-guard.mjs')).href);\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('path'),u=require('url');const r=process.env.CLAUDE_PLUGIN_ROOT||process.env.PLUGIN_ROOT||'.';import(u.pathToFileURL(p.join(r,'hooks','watugonnado-guard.mjs')).href);\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('path'),u=require('url');const r=process.env.CLAUDE_PLUGIN_ROOT||process.env.PLUGIN_ROOT||'.';import(u.pathToFileURL(p.join(r,'hooks','watugonnado-guard.mjs')).href);\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('path'),u=require('url');const r=process.env.CLAUDE_PLUGIN_ROOT||process.env.PLUGIN_ROOT||'.';import(u.pathToFileURL(p.join(r,'hooks','watugonnado-guard.mjs')).href);\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
