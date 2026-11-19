@@ -21,11 +21,11 @@ Core principle: **"If you want to go fast, go deep first — keep the Todo audit
 ### Phase 1: Triage & SpellDeck Selection
 1. Perform read-only reconnaissance (reading target files, checking status, searching symbols) to ground your plan in real data rather than assumptions.
 2. Match the task to one of the canonical SpellDecks in **Section 2**.
-3. Copy the chosen SpellDeck's top-level steps **verbatim** into the Todo list before adding task-specific sub-steps underneath them. Sync with the host's native todo tool (`TodoWrite` in Claude Code, `update_plan` in Codex) when present.
+3. Copy the chosen SpellDeck's top-level steps **verbatim** into the Todo list (using either the canonical English titles or their canonical Korean equivalents in **Section 2** matching the reply language) before adding task-specific sub-steps underneath them. Sync with the host's native todo tool (`TodoWrite` in Claude Code, `update_plan` in Codex) when present.
 
 ### Phase 2: Mode Selection & Initial Presentation
 1. Set the execution mode:
-   - **`Step-by-Step` (Default)**: Pause before executing each state-changing step to get explicit user confirmation.
+   - **`Step-by-Step` (Default)**: Pause before executing each state-changing step to get explicit user confirmation (read-only reconnaissance may run before asking).
    - **`Continuous` (Opt-In)**: Activated whenever the user says *"연속 진행"*, *"끝까지 해줘"*, *"run continuously"*, *"auto"*, or similar.
 2. Render the Status Header and the full Markdown Todo checklist at the very top of your response.
 3. If an optional SpellDeck step is unnecessary from the start, **never omit it**; mark it immediately as `Skipped`:
@@ -42,7 +42,7 @@ Core principle: **"If you want to go fast, go deep first — keep the Todo audit
   - **Revision**: If scope or approach changes, mark the old step `- [ ] ~~N. <Old Title> — Revised (revised → Na: <old -> new & reason>)~~` and insert `Na` directly underneath.
 - **In `Step-by-Step` mode**:
   1. Show the updated Todo checklist at the top of the reply.
-  2. Apply **Section 4 (`Writing the Reply`)** to summarize the completed step, explain exact planned actions and impact, and ask for explicit confirmation (noting *"연속 진행"* / *"continuous"* is available).
+  2. Apply **Section 4 (`Writing the Reply`)** to summarize the completed step, explain exact planned actions and impact, and ask for explicit confirmation before the next state-changing step (noting *"연속 진행"* / *"continuous"* is available).
 - **In `Continuous` mode**:
   1. Advance through each step sequentially while emitting the updated Todo checklist at each phase transition.
   2. Do not stop until every step is `Completed`, `Skipped`, `Cancelled`, or `Revised`, unless stopped by `Blocked` or an out-of-scope destructive action.
@@ -56,7 +56,7 @@ Core principle: **"If you want to go fast, go deep first — keep the Todo audit
 
 ## 2. Canonical SpellDecks (Copy Verbatim)
 
-Translate the step titles into the user's reply language when rendering the checklist, while keeping the exact step sequence intact.
+Use the canonical English step titles for English replies and the parenthesized Korean titles for Korean replies (or translate cleanly into other requested reply languages), while keeping the exact 5-step sequence intact.
 
 ### SpellDeck A — Feature Implementation (`feature`)
 1. `Context & Deep Comprehension` *(컨텍스트 및 코드 심층 파악)*
@@ -100,13 +100,13 @@ Translate the step titles into the user's reply language when rendering the chec
 Always place this block at the top of your reply while work is active:
 
 ```markdown
-> **(Watugonnado)** `Mode: Step-by-Step` · `Step: 3/5` · `Status: Awaiting Approval`
+> **(Watugonnado)** `Mode: Step-by-Step` · `Step: 4/6` · `Status: Awaiting Approval`
 
 - [x] ~~1. 컨텍스트 및 코드 심층 파악 — 완료~~
 - [ ] ~~2. 초기 설계안 — 변경됨 (revised → 2a: 요구사항 변경으로 재설계)~~
   - [x] ~~2a. 개정 설계안 — 완료~~
 - [ ] ~~3. 선택적 보조 스크립트 — 건너뜀 (skip: 기존 런타임으로 대체)~~
-- [ ] ~~3a. 임시 마이그레이션 — 취소됨 (cancel: 사용자 요청으로 철회)~~
+  - [ ] ~~3a. 임시 마이그레이션 — 취소됨 (cancel: 사용자 요청으로 철회)~~
 - [ ] **4. 구현 — 진행 중**
 - [ ] 5. 검증 및 증거 확인 (Mandatory: no skip) — 대기
 - [ ] 6. 워크스페이스 정리 및 최종 보고 (Mandatory: no skip) — 대기
@@ -136,7 +136,7 @@ Apply these rules to **every** conversational turn (both intermediate approval p
 | Single delegation | `invoke_subagent` | `Agent` | Subagent / single run |
 | Parallel fan-out | `run_workflow` (avoid `swarm` unless requested) | Parallel `Agent` calls | Parallel runs / worktrees |
 | User confirmation | Plain text or `ask_question` | `AskUserQuestion` or plain text | Plain text prompt |
-| Hard fail-fast hook | `hooks.json` (`PostToolUse` + `Post/PreInvocation` `terminate`) | `hooks/hooks.json` (`PostToolUseFailure` / `PostToolUse` `continue: false`) | `hooks.json` (`PostToolUse` `continue: false` + `PreToolUse` deny) |
+| Hard fail-fast hook | `hooks.json` (`PreToolUse` `deny`, `PostToolUse` + `Pre/PostInvocation` `terminate`) | `hooks/hooks.json` (`PostToolUseFailure` / `PostToolUse` `continue: false`, `PreToolUse` exit `2`) | `hooks/hooks.json` (`PostToolUse` `continue: false`, `PreToolUse` exit `2`) |
 
 ### Backtracking & Safe Pause Protocol
 1. **Backtracking on Failure**: If an error or broken assumption surfaces, do not push forward. Record the failure context, revise the affected step (`Revised`) or reopen the planning/implementation step (`In progress`), and get approval (in `Step-by-Step` mode) before proceeding.

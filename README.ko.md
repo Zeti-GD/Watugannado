@@ -31,7 +31,7 @@ AI 코딩 에이전트는 종종 계획 단계를 건너뛰거나, 실패했거�
 1. **구조 누락 방지**: 모든 다단계 작업은 먼저 5가지 표준 스펠덱(SpellDeck) 중 하나에 매칭한 뒤, 최상위 단계를 원문 그대로 Todo 체크리스트에 복사하여 시작합니다.
 2. **은폐 없는 감사 추적**: 작업 도중 단계를 임의로 삭제하거나 생략하지 않으며, 모든 항목을 7가지 공식 상태 중 하나로 기록해 유지합니다.
 3. **임의 우회 차단**: 핵심 도구, 모델 호출, 서브에이전트 위임, 명령 실행이 실패하면 런타임 가드 훅(`watugonnado-guard.mjs`)이 즉시 실행을 중단해 에이전트가 임의로 우회하지 못하게 막습니다.
-4. **근거 없는 완료 선언 금지**: 모든 스펠덱의 마지막 두 단계(`검증 및 증거 확인`, `워크스페이스 정리 및 최종 보고/전달`)는 `(Mandatory: no skip)`으로 지정되어 있으며 실제 실행 증거 없이는 완료 처리할 수 없습니다.
+4. **근거 없는 완료 선언 금지**: 모든 스펠덱의 마지막 두 단계(`검증 및 증거 확인`과 `워크스페이스 정리 및 최종 보고`, `최종 산출물 점검 및 전달`, 또는 `정리 및 감사 기록 완료`)는 `(Mandatory: no skip)`으로 지정되어 있으며 실제 실행 증거 없이는 완료 처리할 수 없습니다.
 
 ---
 
@@ -135,17 +135,16 @@ Watugonnado는 규칙 문서([`rules/AGENTS.md`](./rules/AGENTS.md))와 런타�
 
 1. **크로스 하네스 자동 판별**: CLI 인자(`--host=...`), JSON 페이로드 구조, 환경 변수(`CLAUDECODE`, `CODEX_HOME` 등)를 통해 `antigravity`, `claude`, `codex` 호스트를 자동 식별합니다.
 2. **실패 신호 감지**:
-   - 핵심 도구 실패 (`invoke_subagent`, `run_workflow`, `swarm`, `write_file`, `edit_file`, `apply_patch`, `agent`, `task` 등)
-   - 치명적 오류 키워드 (`model`, `slug`, `quota`, `capacity`, `rate limit`, `unauthorized`, `forbidden`, `permission denied`, `unsupported`)
-   - 0이 아닌 명령 종료 코드 (Codex의 경우 rollout JSONL의 `CommandExecution` 항목에서 정확한 `exit_code` 조회 포함)
-   - 테스트 실패 출력 (`N tests failed`)
-   - 사용자가 명시적으로 중단 조건을 지시한 프롬프트 (`실패 시 중단`, `fail-fast`, `stop on fail` 등)
-3. **무해한 탐색 명령 예외 처리**: 체이닝되지 않은 단일 탐색 명령에서 종료 코드 `1`이 "검색 결과 없음" 등을 뜻하는 경우(`grep`, `rg`, `findstr`, `select-string`, `test-path`, `where`, `which`, `test -e/-f/-d`, `git diff --quiet`)와 단순 출력 명령(`echo`, `printf`, `write-output`, `write-host`)은 사용자가 엄격한 Fail-Fast를 명시하지 않은 한 오탐 중단을 일으키지 않습니다.
+   - 예외 대상이 아닌 모든 도구 오류 (`payload.error`, `is_error`, 0이 아닌 종료 코드, 구조화된 실패 플래그, 명시적 실패 이벤트)
+   - 호스트 페이로드의 셸 종료 코드 해석 (Codex rollout JSONL의 `CommandExecution` 항목 역방향 청크 탐색 포함) 및 셸 도구 한정 텍스트·`code` 휴리스틱 적용
+   - 정상 종료 코드 `0`이 없는 셸 실행의 테스트 실패 출력 (`N tests failed`)
+   - 사용자가 명시적으로 중단 조건을 지시한 프롬프트 (`실패 시 중단`, `fail-fast`, `stop on fail` 등, 부정 표현 제외)
+3. **무해한 탐색 명령 예외 처리**: 체이닝되지 않은 단일 셸 탐색 명령에서 종료 코드 `1`이 "검색 결과 없음" 등을 뜻하는 경우(`grep`, `rg`, `findstr`, `select-string`, `test-path`, `where`, `which`, `test -e/-f/-d`, `git diff --quiet`)는 사용자가 엄격한 Fail-Fast를 명시하지 않은 한 오탐 중단을 일으키지 않습니다. 단순 출력 명령(`echo`, `printf`, `write-output`, `write-host`)은 텍스트 휴리스틱만 억제하며 실제 비정상 종료 코드는 무시하지 않습니다.
 4. **강제 실행 차단**:
-   - `PLUGIN_DATA`, `CLAUDE_PLUGIN_DATA`, 또는 `os.tmpdir()/watugonnado-guard` 경로에 세션별 `.abort.json` 상태를 기록합니다.
-   - **Antigravity**: `PreInvocation` / `PostInvocation`에서 `terminationBehavior: "terminate"`와 오류 메시지를 반환해 턴을 즉시 종료합니다.
-   - **Claude Code & Codex**: `PostToolUse` / `PostToolUseFailure`에서 `{ continue: false, stopReason }`을 반환하고, 후속 `PreToolUse` 호출을 종료 코드 `2`로 차단합니다.
-   - **새 턴 자동 초기화**: 사용자가 새 프롬프트를 입력하면(`UserPromptSubmit` 또는 `invocationNum === 0`/입력 변경 시) 중단 상태를 자동으로 해제하며, 사용자 입력 언어(한국어/영어)에 맞춰 중단 안내 문구를 출력합니다.
+   - `PLUGIN_DATA`, `CLAUDE_PLUGIN_DATA`, 또는 `os.tmpdir()/watugonnado-guard` 경로에 호스트·세션 단위로 격리된 `.abort.json` 상태를 원자적으로 기록하며, `turn_id`와 프롬프트 해시(`promptHash`)로 턴을 격리합니다.
+   - **Antigravity**: `PreToolUse`에서 `{ decision: "deny", reason }`으로 후속 도구 호출을 즉시 차단하고, `PreInvocation` / `PostInvocation`에서 `terminationBehavior: "terminate"`로 턴을 종료합니다.
+   - **Claude Code & Codex**: `PostToolUse`(및 Claude Code의 `PostToolUseFailure`)에서 `{ continue: false, stopReason }`을 반환하고, 후속 `PreToolUse` 호출을 종료 코드 `2`로 차단합니다.
+   - **새 턴 자동 초기화**: 사용자가 새 프롬프트를 입력하면(`UserPromptSubmit` 또는 `invocationNum === 0`/입력 변경 시) 이전 턴의 지연 이벤트를 무시하고 중단 상태를 자동으로 해제합니다.
 
 ---
 
@@ -160,7 +159,7 @@ Watugonnado는 규칙 문서([`rules/AGENTS.md`](./rules/AGENTS.md))와 런타�
 3. **Level 3 — 정적·구조·스키마 검증**: 타입 체커, 컴파일러, 린터, JSON/YAML/TOML 파서 및 파일 경로·심볼 참조 정합성 확인
 4. **Level 4 — 문서·인식론 라벨·산출물 완전성 감사**: 사용자 요구사항 누락 여부, 링크·인코딩 정상 여부, 임시 플레이스홀더(`TODO`, `...`) 부재 확인, 확인 가능한 `(추측)` 항목을 `(실측)`으로 승격
 
-기존 테스트 스위트가 없는 경우에도 4가지 동적 점검(**정상 경로 로드**, **실패/Fail-Fast 계약**, **크로스 하네스 및 회귀 점검**, **클린 워크스페이스 점검**)을 구성해 실행하며, 임시 스크립트나 디버그 파일이 남지 않았는지 확인한 뒤 `PASS` 또는 `FAIL` 판정이 담긴 `(검증 증거 보고)`를 출력해야 합니다.
+기존 테스트 스위트가 없는 경우에도 `2~5`개의 동적 점검(예: **정상 경로 로드**, **실패/Fail-Fast 계약**, **크로스 하네스 및 회귀 점검**, **클린 워크스페이스 점검**)을 구성해 실행하며, 임시 스크립트나 디버그 파일이 남지 않았는지 확인한 뒤 `PASS` 또는 `FAIL` 판정이 담긴 `(검증 증거 보고)`를 출력해야 합니다.
 
 ---
 
@@ -179,9 +178,9 @@ Watugonnado는 규칙 문서([`rules/AGENTS.md`](./rules/AGENTS.md))와 런타�
 
 | 호스트 하네스 | 매니페스트 / 규칙 | 네이티브 Todo 동기화 | Fail-Fast 훅 이벤트 |
 | :--- | :--- | :--- | :--- |
-| **Antigravity** | [`plugin.json`](./plugin.json), [`hooks.json`](./hooks.json), [`rules/AGENTS.md`](./rules/AGENTS.md) | Markdown 체크리스트 | `PreInvocation`, `PostToolUse`, `PostInvocation` |
+| **Antigravity** | [`plugin.json`](./plugin.json), [`hooks.json`](./hooks.json), [`rules/AGENTS.md`](./rules/AGENTS.md) | Markdown 체크리스트 | `PreInvocation`, `PreToolUse`, `PostToolUse`, `PostInvocation` |
 | **Claude Code** | [`.claude-plugin/plugin.json`](./.claude-plugin/plugin.json), [`hooks/hooks.json`](./hooks/hooks.json) | `TodoWrite` + Markdown | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure` |
-| **Codex** | [`.codex-plugin/plugin.json`](./.codex-plugin/plugin.json), [`hooks/hooks.json`](./hooks/hooks.json) | `update_plan` + Markdown | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure` |
+| **Codex** | [`.codex-plugin/plugin.json`](./.codex-plugin/plugin.json), [`hooks/hooks.json`](./hooks/hooks.json) | `update_plan` + Markdown | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` (`PostToolUseFailure`는 Claude 전용) |
 
 ### 저장소 파일 구조
 

@@ -31,7 +31,7 @@ AI 编程代理在执行复杂任务时，常出现跳过规划、悄悄删除�
 1. **杜绝跳过流程**：任何多步骤任务在修改状态前，都必须匹配标准 SpellDeck 并将顶层步骤逐字复制到可见的 Todo 清单中。
 2. **杜绝静默删除**：任务过程中绝不删除或隐去任何步骤，所有条目均保留在清单中并标注 7 种官方状态之一。
 3. **杜绝暗中绕过**：当关键工具、模型调用、子代理委派或命令失败时，运行时守卫脚本（`watugonnado-guard.mjs`）会立即阻断后续调用，防止代理擅自降级或绕过。
-4. **杜绝无证据完工**：每个 SpellDeck 的最后两步（`Verify & Prove` 与 `Clean Up & Final Review / Delivery`）均标记为 `(Mandatory: no skip)`，必须提供真实执行证据后方可标记完成。
+4. **杜绝无证据完工**：每个 SpellDeck 的最后两步（`Verify & Prove` 与最终清理步骤 `Clean Up & Final Review`、`Clean Up & Final Delivery` 或 `Clean Up & Audit Trail`）均标记为 `(Mandatory: no skip)`，必须提供真实执行证据后方可标记完成。
 
 ---
 
@@ -135,17 +135,16 @@ Watugonnado 在规则文件（[`rules/AGENTS.md`](./rules/AGENTS.md)）和钩子
 
 1. **跨平台识别**：根据 CLI 参数（`--host=...`）、负载结构或环境变量（`CLAUDECODE`、`CODEX_HOME` 等）自动识别 `antigravity`、`claude` 或 `codex`。
 2. **失败信号捕获**：
-   - 关键工具调用失败（`invoke_subagent`、`run_workflow`、`swarm`、`write_file`、`edit_file`、`apply_patch`、`agent`、`task` 等）
-   - 致命错误关键词（`model`、`slug`、`quota`、`capacity`、`rate limit`、`unauthorized`、`forbidden`、`permission denied`、`unsupported`）
-   - 非零命令退出码（在 Codex 中还会检索 rollout JSONL 中的 `CommandExecution` 记录获取精确 `exit_code`）
-   - 测试失败输出（`N tests failed`）
-   - 用户明确要求的快速失败指令（`fail-fast`、`stop on fail`、`실패 시 중단` 等）
-3. **无害探测命令豁免**：对于未串联且退出码 `1` 仅表示"未匹配/不存在"的探测命令（如 `grep`、`rg`、`findstr`、`select-string`、`test-path`、`where`、`which`、`test -e/-f/-d`、`git diff --quiet`）以及纯输出命令（`echo`、`printf`、`write-output`、`write-host`），除非用户明确要求严格 Fail-Fast，否则不会误触发中断。
+   - 遇到任何非豁免工具错误时立即中止（`payload.error`、`is_error`、非零退出码、结构化错误标志或显式失败事件）
+   - 解析宿主负载中的 Shell 退出码（包括 Codex rollout JSONL 的分块逆向 `CommandExecution` 检索），并将 `code` 与文本启发式匹配限定在 Shell 工具内
+   - 无权威 `0` 状态的 Shell 测试失败输出（`N tests failed`）
+   - 用户明确要求的快速失败指令（`fail-fast`、`stop on fail`、`실패 시 중단` 等，自动忽略否定表述）
+3. **无害探测命令豁免**：对于未串联且权威退出码 `1` 仅表示"未匹配/不存在"的 Shell 探测命令（如 `grep`、`rg`、`findstr`、`select-string`、`test-path`、`where`、`which`、`test -e/-f/-d`、`git diff --quiet`），除非用户明确要求严格 Fail-Fast，否则不会误触发中断；纯输出命令（`echo`、`printf`、`write-output`、`write-host`）仅抑制文本启发式，绝不忽略真实非零退出码。
 4. **硬性阻断与自动复位**：
-   - 在 `PLUGIN_DATA`、`CLAUDE_PLUGIN_DATA` 或 `os.tmpdir()/watugonnado-guard` 下写入会话级 `.abort.json` 标记。
-   - **Antigravity**：在 `PreInvocation` / `PostInvocation` 阶段返回 `terminationBehavior: "terminate"` 并注入错误说明，立即结束当前轮次。
-   - **Claude Code 与 Codex**：在 `PostToolUse` / `PostToolUseFailure` 返回 `{ continue: false, stopReason }`，并在后续 `PreToolUse` 以退出码 `2` 拦截工具调用。
-   - **新轮次自动清除**：当用户提交新提示词时自动重置中止状态，并根据用户输入语言（中文/英文/韩文对应脚本内置的英/韩提示）输出中止原因。
+   - 在 `PLUGIN_DATA`、`CLAUDE_PLUGIN_DATA` 或 `os.tmpdir()/watugonnado-guard` 下按宿主与会话命名空间原子写入 `.abort.json`，并通过 `turn_id` 与提示词哈希（`promptHash`）隔离轮次。
+   - **Antigravity**：在 `PreToolUse` 返回 `{ decision: "deny", reason }` 即时拦截同轮后续工具调用，并在 `PreInvocation` / `PostInvocation` 阶段以 `terminationBehavior: "terminate"` 结束当前轮次。
+   - **Claude Code 与 Codex**：在 `PostToolUse`（以及 Claude Code 的 `PostToolUseFailure`）返回 `{ continue: false, stopReason }`，并在后续 `PreToolUse` 以退出码 `2` 拦截工具调用。
+   - **新轮次自动清除**：当用户提交新提示词时忽略已过期轮次的延迟事件并自动重置中止状态，按检测到的语言输出中止说明。
 
 ---
 
@@ -160,7 +159,7 @@ Watugonnado 在规则文件（[`rules/AGENTS.md`](./rules/AGENTS.md)）和钩子
 3. **Level 3 — 静态、结构与 Schema 验证**：运行类型检查器、编译器、Linter、JSON/YAML/TOML 解析器以及路径/符号引用检查。
 4. **Level 4 — 文档、认知标签与产物完整性审计**：对照用户需求逐项核验，验证文件路径/链接/编码完整无占位符，并确保没有可运行的检查仍停留在 `(guess)`。
 
-若项目尚未建立测试套件，`watugonnado-verify` 会动态构建 4 项验证清单（**正常路径加载**、**失败/Fail-Fast 契约**、**跨平台与回归检查**、**干净工作区检查**），确认没有遗留临时脚本后，输出带有 `PASS` 或 `FAIL` 结论的 `(Verification Proof Report)`。
+若项目尚未建立测试套件，`watugonnado-verify` 会动态构建 `2–5` 项验证清单（例如**正常路径加载**、**失败/Fail-Fast 契约**、**跨平台与回归检查**、**干净工作区检查**），确认没有遗留临时脚本后，输出带有 `PASS` 或 `FAIL` 结论的 `(Verification Proof Report)`。
 
 ---
 
@@ -179,9 +178,9 @@ Watugonnado 在规则文件（[`rules/AGENTS.md`](./rules/AGENTS.md)）和钩子
 
 | 宿主平台 | 清单与规则文件 | 原生 Todo 同步 | Fail-Fast 钩子事件 |
 | :--- | :--- | :--- | :--- |
-| **Antigravity** | [`plugin.json`](./plugin.json)、[`hooks.json`](./hooks.json)、[`rules/AGENTS.md`](./rules/AGENTS.md) | Markdown 清单 | `PreInvocation`、`PostToolUse`、`PostInvocation` |
+| **Antigravity** | [`plugin.json`](./plugin.json)、[`hooks.json`](./hooks.json)、[`rules/AGENTS.md`](./rules/AGENTS.md) | Markdown 清单 | `PreInvocation`、`PreToolUse`、`PostToolUse`、`PostInvocation` |
 | **Claude Code** | [`.claude-plugin/plugin.json`](./.claude-plugin/plugin.json)、[`hooks/hooks.json`](./hooks/hooks.json) | `TodoWrite` + Markdown | `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`PostToolUseFailure` |
-| **Codex** | [`.codex-plugin/plugin.json`](./.codex-plugin/plugin.json)、[`hooks/hooks.json`](./hooks/hooks.json) | `update_plan` + Markdown | `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`PostToolUseFailure` |
+| **Codex** | [`.codex-plugin/plugin.json`](./.codex-plugin/plugin.json)、[`hooks/hooks.json`](./hooks/hooks.json) | `update_plan` + Markdown | `UserPromptSubmit`、`PreToolUse`、`PostToolUse`（`PostToolUseFailure` 为 Claude 专用） |
 
 ### 仓库目录结构
 

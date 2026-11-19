@@ -31,7 +31,7 @@ Los agentes de código con IA suelen saltarse la planificación, eliminar silenc
 1. **Sin omisión de estructura**: Toda tarea multipaso comienza emparejándose con un SpellDeck canónico y copiando sus pasos principales literalmente en una lista de verificación Todo visible.
 2. **Sin omisiones silenciosas**: Nunca se borra un paso durante la tarea. Todos permanecen en el historial con uno de los 7 estados oficiales.
 3. **Sin alternativas silenciosas**: Cuando falla una herramienta crítica, llamada de modelo, delegación o comando, el hook de guardia (`watugonnado-guard.mjs`) detiene la ejecución de inmediato para evitar rodeos no autorizados.
-4. **Sin cierres sin pruebas**: Todo SpellDeck termina con dos compuertas `(Mandatory: no skip)` —`Verify & Prove` y `Clean Up & Final Review / Delivery`— respaldadas por evidencia observable.
+4. **Sin cierres sin pruebas**: Todo SpellDeck termina con dos compuertas `(Mandatory: no skip)` —`Verify & Prove` y su paso final de cierre (`Clean Up & Final Review`, `Clean Up & Final Delivery` o `Clean Up & Audit Trail`)— respaldadas por evidencia observable.
 
 ---
 
@@ -135,17 +135,16 @@ Watugonnado aplica la política estricta de **Sin alternativa silenciosa / Sin r
 
 1. **Detección multiplataforma**: Identifica automáticamente `antigravity`, `claude` o `codex` mediante argumentos CLI (`--host=...`), estructura del payload o variables de entorno (`CLAUDECODE`, `CODEX_HOME`, etc.).
 2. **Detección de señales de fallo**:
-   - Fallos en herramientas críticas (`invoke_subagent`, `run_workflow`, `swarm`, `write_file`, `edit_file`, `apply_patch`, `agent`, `task`, etc.)
-   - Patrones de error fatal (`model`, `slug`, `quota`, `capacity`, `rate limit`, `unauthorized`, `forbidden`, `permission denied`, `unsupported`)
-   - Códigos de salida distintos de cero (incluyendo consulta del `exit_code` de elementos `CommandExecution` en el rollout JSONL de Codex)
-   - Salida explícita de pruebas fallidas (`N tests failed`)
-   - Solicitudes explícitas de detención inmediata en el prompt (`fail-fast`, `stop on fail`, `실패 시 중단`, etc.)
-3. **Exclusión de sondas benignas**: Comandos simples sin encadenamiento cuyo código de salida `1` significa ausencia o no coincidencia (`grep`, `rg`, `findstr`, `select-string`, `test-path`, `where`, `which`, `test -e/-f/-d`, `git diff --quiet`) y comandos puros de impresión (`echo`, `printf`, `write-output`, `write-host`) se ignoran salvo que el usuario pida Fail-Fast estricto.
+   - Se detiene ante cualquier error de herramienta no exento (`payload.error`, `is_error`, códigos de salida distintos de cero, indicadores de error estructurados o eventos explícitos de fallo)
+   - Decodifica códigos de salida de shell (incluyendo lectura inversa por bloques del rollout JSONL de Codex para `CommandExecution`) y restringe las heurísticas de `code` y texto de fallo a herramientas de shell
+   - Salida explícita de pruebas fallidas (`N tests failed`) en ejecuciones de shell sin estado autoritativo `0`
+   - Solicitudes explícitas de detención inmediata en el prompt (`fail-fast`, `stop on fail`, `실패 시 중단`, etc.), ignorando instrucciones negadas
+3. **Exclusión de sondas benignas**: Comandos simples de shell sin encadenamiento cuyo código de salida autoritativo `1` significa ausencia o no coincidencia (`grep`, `rg`, `findstr`, `select-string`, `test-path`, `where`, `which`, `test -e/-f/-d`, `git diff --quiet`) se ignoran salvo que el usuario pida Fail-Fast estricto; los comandos puros de impresión (`echo`, `printf`, `write-output`, `write-host`) solo suprimen heurísticas de texto, nunca códigos de salida reales distintos de cero.
 4. **Bloqueo estricto y reinicio automático**:
-   - Guarda un marcador `.abort.json` por sesión en `PLUGIN_DATA`, `CLAUDE_PLUGIN_DATA` o `os.tmpdir()/watugonnado-guard`.
-   - **Antigravity**: Finaliza el turno en `PreInvocation` / `PostInvocation` con `terminationBehavior: "terminate"` y mensaje de error.
-   - **Claude Code y Codex**: Devuelve `{ continue: false, stopReason }` en `PostToolUse` / `PostToolUseFailure` y bloquea los `PreToolUse` siguientes con código de salida `2`.
-   - **Reinicio en nuevo turno**: Limpia el estado de aborto automáticamente cuando llega un nuevo prompt del usuario, adaptando los mensajes al idioma detectado (inglés o coreano).
+   - Guarda de forma atómica un marcador `.abort.json` aislado por host y sesión en `PLUGIN_DATA`, `CLAUDE_PLUGIN_DATA` o `os.tmpdir()/watugonnado-guard`, con aislamiento por `turn_id` y huella del prompt (`promptHash`).
+   - **Antigravity**: Deniega llamadas posteriores en el mismo turno mediante `PreToolUse` (`{ decision: "deny", reason }`) y finaliza el turno en `PreInvocation` / `PostInvocation` con `terminationBehavior: "terminate"`.
+   - **Claude Code y Codex**: Devuelve `{ continue: false, stopReason }` en `PostToolUse` (y `PostToolUseFailure` en Claude Code) y bloquea los `PreToolUse` siguientes con código de salida `2`.
+   - **Reinicio en nuevo turno**: Ignora eventos tardíos de turnos anteriores y limpia el estado de aborto automáticamente cuando llega un nuevo prompt del usuario.
 
 ---
 
@@ -160,7 +159,7 @@ Watugonnado aplica la política estricta de **Sin alternativa silenciosa / Sin r
 3. **Nivel 3 — Verificación estática, estructural y de esquema**: Verificadores de tipos, compiladores, linters, analizadores JSON/YAML/TOML y validación de rutas o símbolos.
 4. **Nivel 4 — Auditoría de documentación, etiquetas epistémicas y completitud**: Contrastar cada requisito del usuario, comprobar rutas, enlaces y codificación sin marcadores pendientes, y asegurar que ninguna comprobación verificable quede como `(guess)`.
 
-Si el proyecto no tiene suite de pruebas, `watugonnado-verify` construye una rutina dinámica de 4 controles (**Carga en ruta normal**, **Contrato de fallo / Fail-Fast**, **Regresión y compatibilidad multiplataforma**, **Espacio de trabajo limpio**), confirma que no queden scripts temporales y exige un `(Verification Proof Report)` con veredicto `PASS` o `FAIL`.
+Si el proyecto no tiene suite de pruebas, `watugonnado-verify` construye una rutina dinámica de `2–5` controles (por ejemplo **Carga en ruta normal**, **Contrato de fallo / Fail-Fast**, **Regresión y compatibilidad multiplataforma** y **Espacio de trabajo limpio**), confirma que no queden scripts temporales y exige un `(Verification Proof Report)` con veredicto `PASS` o `FAIL`.
 
 ---
 
@@ -179,9 +178,9 @@ Cada turno de conversación cumple cuatro reglas estrictas de redacción:
 
 | Plataforma | Manifiesto / Reglas | Sincronización Todo nativa | Eventos de hook Fail-Fast |
 | :--- | :--- | :--- | :--- |
-| **Antigravity** | [`plugin.json`](./plugin.json), [`hooks.json`](./hooks.json), [`rules/AGENTS.md`](./rules/AGENTS.md) | Lista Markdown | `PreInvocation`, `PostToolUse`, `PostInvocation` |
+| **Antigravity** | [`plugin.json`](./plugin.json), [`hooks.json`](./hooks.json), [`rules/AGENTS.md`](./rules/AGENTS.md) | Lista Markdown | `PreInvocation`, `PreToolUse`, `PostToolUse`, `PostInvocation` |
 | **Claude Code** | [`.claude-plugin/plugin.json`](./.claude-plugin/plugin.json), [`hooks/hooks.json`](./hooks/hooks.json) | `TodoWrite` + Markdown | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure` |
-| **Codex** | [`.codex-plugin/plugin.json`](./.codex-plugin/plugin.json), [`hooks/hooks.json`](./hooks/hooks.json) | `update_plan` + Markdown | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure` |
+| **Codex** | [`.codex-plugin/plugin.json`](./.codex-plugin/plugin.json), [`hooks/hooks.json`](./hooks/hooks.json) | `update_plan` + Markdown | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` (`PostToolUseFailure` es específico de Claude) |
 
 ### Estructura del repositorio
 
@@ -198,7 +197,7 @@ Watugonnado/
 │   └── AGENTS.md                   # Reglas de flujo, auditoría, Fail-Fast y redacción
 ├── skills/
 │   ├── watugonnado/
-│   │   └── SKILL.md                # Habilidad principal de enrutador y flujo Todo
+│   │   └── SKILL.md                # Habilidad principal de enrutador de SpellDecks y flujo Todo
 │   └── watugonnado-verify/
 │       └── SKILL.md                # Habilidad obligatoria de verificación en 4 niveles
 ├── hooks.json                      # Definición de hooks para Antigravity

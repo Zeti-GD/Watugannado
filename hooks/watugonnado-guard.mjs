@@ -4,16 +4,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const CRITICAL_TOOL_RE =
-  /^(invoke_subagent|run_workflow|swarm|manage_subagents|agent|task|spawn_agent|send_input|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|write|edit|multiedit|apply_patch|notebookedit)$/i;
-
-const FATAL_ERROR_RE =
-  /model|slug|quota|capacity|rate.?limit|unauthorized|forbidden|permission\s+denied|not\s+supported|unsupported/i;
+const SHELL_TOOL_RE =
+  /^(run_command|exec_command|shell|shell_command|local_shell|bash|powershell|cmd|terminal)$/i;
 
 const FAIL_FAST_PROMPT_RE =
   /실패\s*(시|하면|할\s*때).*(중단|멈춰|정지|스톱)|안\s*되면.*(멈춰|중단|정지)|fail[- ]?fast|stop\s+on\s+fail/i;
 
-const EXIT_ONE_TEXT_RE = /(?:exit\s*(?:code|status)|code)\s*:?\s*1\b|^exit\s*1$/i;
+const NEGATED_FAIL_FAST_RE =
+  /\b(?:do\s+not|don't|never|not|no)\s+(?:stop\s+on\s+fail|fail[- ]?fast)\b|(?:실패\s*(?:시|하면|해도)|안\s*돼도).*(?:중단|멈추|정지|스톱)\s*(?:하지\s*마|마|말|않)/i;
+
+const EXIT_ONE_TEXT_RE = /^(?:exit\s*(?:code|status)|code)\s*:?\s*1\b|^exit\s*1$/im;
 const BENIGN_SINGLE_PROBES = new Set([
   "grep",
   "grep.exe",
@@ -29,8 +29,20 @@ const BENIGN_SINGLE_PROBES = new Set([
   "which.exe",
 ]);
 const PURE_ECHO_CMDS = new Set(["echo", "printf", "write-output", "write-host"]);
+const MAX_ROLLOUT_SCAN_BYTES = 8 * 1024 * 1024;
+const ROLLOUT_CHUNK_BYTES = 65_536;
 
-function hasUnquotedShellChain(str) {
+const EN_DIRECTIVE_RE =
+  /\b(?:reply|respond|answer|write)\s+in\s+english\b|\benglish\s+(?:only|please)\b|영어로\s*(?:답변|대답|작성|말해)/i;
+const KO_DIRECTIVE_RE =
+  /\b(?:reply|respond|answer|write)\s+in\s+korean\b|\bkorean\s+(?:only|please)\b|한국어로|한글로|답변은\s*한글/i;
+
+function basenameAny(raw) {
+  const parts = String(raw || "").trim().split(/[\\/]+/).filter(Boolean);
+  return (parts[parts.length - 1] || "").toLowerCase();
+}
+
+function hasUnquotedShellChain(str, isPosix = false) {
   let inSingle = false;
   let inDouble = false;
   for (let i = 0; i < str.length; i += 1) {
@@ -47,6 +59,10 @@ function hasUnquotedShellChain(str) {
       if (ch === '"') inDouble = false;
       continue;
     }
+    if (isPosix && ch === "\\" && i + 1 < str.length) {
+      i += 1;
+      continue;
+    }
     if (ch === "'") {
       inSingle = true;
     } else if (ch === '"') {
@@ -56,9 +72,11 @@ function hasUnquotedShellChain(str) {
       ch === "&" ||
       ch === "|" ||
       ch === "`" ||
+      ch === "<" ||
+      ch === ">" ||
       ch === "\r" ||
       ch === "\n" ||
-      (ch === "$" && str[i + 1] === "(")
+      (ch === "$" && (str[i + 1] === "(" || str[i + 1] === "{"))
     ) {
       return true;
     }
@@ -77,42 +95,56 @@ function stripOuterQuotes(s) {
   return t;
 }
 
-function unwrapShellCommand(cmd) {
-  let cur = String(cmd || "").trim();
-  for (let depth = 0; depth < 3; depth += 1) {
-    let next = cur;
-    const cmdMatch = next.match(/^(?:cmd(?:\.exe)?)\s+(?:\/[a-zA-Z0-9]+\s+)*\/[cCkK]\s+([\s\S]+)$/i);
-    const psMatch = next.match(
-      /^(?:powershell(?:\.exe)?|pwsh(?:\.exe)?)\s+(?:-(?:NoProfile|NoLogo|NonInteractive|ExecutionPolicy\s+\S+|InputFormat\s+\S+|OutputFormat\s+\S+|WindowStyle\s+\S+|Sta|Mta)\s+)*(?:-(?:Command|c)\s+)?([\s\S]+)$/i
-    );
-    const shMatch = next.match(/^(?:bash|sh|zsh)(?:\.exe)?\s+(?:-[a-zA-Z]+\s+)*-c\s+([\s\S]+)$/i);
-    if (cmdMatch) {
-      next = stripOuterQuotes(cmdMatch[1]);
-    } else if (psMatch && /^(?:powershell|pwsh)/i.test(next)) {
-      next = stripOuterQuotes(psMatch[1]);
-    } else if (shMatch) {
-      next = stripOuterQuotes(shMatch[1]);
-    } else {
-      break;
-    }
-    if (next === cur) break;
-    cur = next;
-  }
-  return cur;
-}
-
 function extractLeadingToken(str) {
   const m = str.match(/^"([^"]+)"(?=$|\s)|^'([^']+)'(?=$|\s)|^(\S+)/);
   if (!m) return { exe: "", rest: "" };
   const raw = m[1] || m[2] || m[3] || "";
-  const exe = path.basename(raw).toLowerCase();
+  const exe = basenameAny(raw);
   const rest = str.slice(m[0].length).trim();
   return { exe, rest };
 }
 
+function unwrapShellCommand(cmd) {
+  let cur = String(cmd || "").trim();
+  let isPosix = false;
+  for (let depth = 0; depth < 3; depth += 1) {
+    const { exe, rest } = extractLeadingToken(cur);
+    let next = "";
+    if (exe === "cmd" || exe === "cmd.exe") {
+      const m = rest.match(/^(?:\/[a-zA-Z0-9]+\s+)*\/[cCkK]\s+([\s\S]+)$/);
+      if (m) {
+        next = stripOuterQuotes(m[1]);
+        isPosix = false;
+      }
+    } else if (
+      exe === "powershell" ||
+      exe === "powershell.exe" ||
+      exe === "pwsh" ||
+      exe === "pwsh.exe"
+    ) {
+      const m = rest.match(
+        /^(?:-(?:NoProfile|NoLogo|NonInteractive|ExecutionPolicy\s+\S+|InputFormat\s+\S+|OutputFormat\s+\S+|WindowStyle\s+\S+|Sta|Mta)\s+)*(?:-(?:Command|c)\s+)?([\s\S]+)$/i
+      );
+      if (m && !/^-(?:File|f|EncodedCommand|e)\b/i.test(rest)) {
+        next = stripOuterQuotes(m[1]);
+        isPosix = false;
+      }
+    } else if (exe === "bash" || exe === "bash.exe" || exe === "sh" || exe === "sh.exe" || exe === "zsh" || exe === "zsh.exe") {
+      const m = rest.match(/^(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*c\s+([\s\S]+)$/);
+      if (m) {
+        next = stripOuterQuotes(m[1]);
+        isPosix = true;
+      }
+    }
+    if (!next || next === cur) break;
+    cur = next;
+  }
+  return { unwrapped: cur, isPosix };
+}
+
 function isBenignProbeCommand(cmd) {
-  const unwrapped = unwrapShellCommand(cmd);
-  if (!unwrapped || hasUnquotedShellChain(unwrapped)) return false;
+  const { unwrapped, isPosix } = unwrapShellCommand(cmd);
+  if (!unwrapped || hasUnquotedShellChain(unwrapped, isPosix)) return false;
   const { exe, rest } = extractLeadingToken(unwrapped);
   if (BENIGN_SINGLE_PROBES.has(exe)) return true;
   if ((exe === "test" || exe === "test.exe") && /^-[efd](?=$|\s)/.test(rest)) return true;
@@ -120,10 +152,12 @@ function isBenignProbeCommand(cmd) {
   return false;
 }
 
-const EN_DIRECTIVE_RE =
-  /\b(?:reply|respond|answer|write)\s+in\s+english\b|\benglish\s+(?:only|please)\b|영어로\s*(?:답변|대답|작성|말해)/i;
-const KO_DIRECTIVE_RE =
-  /\b(?:reply|respond|answer|write)\s+in\s+korean\b|\bkorean\s+(?:only|please)\b|한국어로|한글로|답변은\s*한글/i;
+function isPureEchoCommand(cmd) {
+  const { unwrapped, isPosix } = unwrapShellCommand(cmd);
+  if (!unwrapped || hasUnquotedShellChain(unwrapped, isPosix)) return false;
+  const { exe } = extractLeadingToken(unwrapped);
+  return PURE_ECHO_CMDS.has(exe);
+}
 
 function parseArgs(argv) {
   const opts = { host: "", event: "" };
@@ -134,13 +168,22 @@ function parseArgs(argv) {
   return opts;
 }
 
-function readPayload() {
+function readPayloadResult() {
+  let raw = "";
   try {
-    const raw = fs.readFileSync(0, "utf8").replace(/^\uFEFF/, "").trim();
-    if (!raw) return null;
-    return JSON.parse(raw);
-  } catch {
-    return null;
+    raw = fs.readFileSync(0, "utf8").replace(/^\uFEFF/, "").trim();
+  } catch (err) {
+    return { kind: "malformed", error: String(err?.message || "Failed to read stdin") };
+  }
+  if (!raw) return { kind: "empty", payload: null };
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { kind: "malformed", error: "Hook input must be a JSON object" };
+    }
+    return { kind: "ok", payload: parsed };
+  } catch (err) {
+    return { kind: "malformed", error: String(err?.message || "Invalid hook JSON input") };
   }
 }
 
@@ -167,21 +210,43 @@ function detectHost(cli, payload) {
   return "claude";
 }
 
-function getStateFile(sessionId) {
+function hashPrompt(text) {
+  const s = String(text || "");
+  if (!s) return "";
+  return crypto.createHash("sha256").update(s).digest("hex").slice(0, 16);
+}
+
+function getStateFile(host, sessionId) {
   const baseDir =
     process.env.PLUGIN_DATA ||
     process.env.CLAUDE_PLUGIN_DATA ||
     path.join(os.tmpdir(), "watugonnado-guard");
-  fs.mkdirSync(baseDir, { recursive: true });
-  const hash = crypto
-    .createHash("sha256")
-    .update(String(sessionId || "default"))
-    .digest("hex")
-    .slice(0, 16);
-  return path.join(baseDir, `${hash}.json`);
+  try {
+    fs.mkdirSync(baseDir, { recursive: true });
+  } catch (err) {
+    return { stateFile: null, ioError: String(err?.message || err) };
+  }
+  const key = `${host}:${String(sessionId || "default")}`;
+  const hash = crypto.createHash("sha256").update(key).digest("hex").slice(0, 16);
+  return { stateFile: path.join(baseDir, `${hash}.json`), ioError: null };
+}
+
+function defaultState() {
+  return {
+    failFastRequested: false,
+    consecutiveFailures: 0,
+    seenToolIds: [],
+    lang: "ko",
+    promptHash: "",
+    activeTurnId: "",
+    lastObservedTurnId: "",
+    retiredTurnIds: [],
+    promptSeq: 0,
+  };
 }
 
 function loadState(filePath) {
+  if (!filePath) return defaultState();
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, ""));
     return {
@@ -189,25 +254,40 @@ function loadState(filePath) {
       consecutiveFailures: Number(parsed.consecutiveFailures) || 0,
       seenToolIds: Array.isArray(parsed.seenToolIds) ? parsed.seenToolIds : [],
       lang: parsed.lang === "en" ? "en" : "ko",
-      lastUserInput: typeof parsed.lastUserInput === "string" ? parsed.lastUserInput : "",
+      promptHash: typeof parsed.promptHash === "string" ? parsed.promptHash : "",
+      activeTurnId: typeof parsed.activeTurnId === "string" ? parsed.activeTurnId : "",
+      lastObservedTurnId: typeof parsed.lastObservedTurnId === "string" ? parsed.lastObservedTurnId : "",
+      retiredTurnIds: Array.isArray(parsed.retiredTurnIds) ? parsed.retiredTurnIds : [],
+      promptSeq: Number(parsed.promptSeq) || 0,
     };
   } catch {
-    return {
-      failFastRequested: false,
-      consecutiveFailures: 0,
-      seenToolIds: [],
-      lang: "ko",
-      lastUserInput: "",
-    };
+    return defaultState();
   }
 }
 
-function saveState(filePath, state) {
+function atomicWriteJson(filePath, obj) {
+  if (!filePath) return { ok: false, error: "State file path unavailable" };
+  const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
   try {
-    fs.writeFileSync(filePath, JSON.stringify(state), "utf8");
-  } catch {
-    // Ignore state persistence failures rather than crashing host hooks
+    fs.writeFileSync(tmpPath, JSON.stringify(obj), "utf8");
+    fs.renameSync(tmpPath, filePath);
+    return { ok: true, error: null };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  } finally {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // Ignore temp cleanup failure
+    }
   }
+}
+
+function detectFailFastRequested(text) {
+  const s = String(text || "");
+  if (!s.trim()) return false;
+  if (NEGATED_FAIL_FAST_RE.test(s)) return false;
+  return FAIL_FAST_PROMPT_RE.test(s);
 }
 
 function detectLang(text, fallback = "ko") {
@@ -232,11 +312,11 @@ function extractCommandString(payload) {
   return String(args.CommandLine || args.command || args.cmd || "");
 }
 
-function isPureEchoCommand(cmd) {
-  const unwrapped = unwrapShellCommand(cmd);
-  if (!unwrapped || hasUnquotedShellChain(unwrapped)) return false;
-  const { exe } = extractLeadingToken(unwrapped);
-  return PURE_ECHO_CMDS.has(exe);
+function isShellTool(payload, cmd) {
+  const name = String(payload.toolCall?.name || payload.tool_name || "").trim();
+  if (SHELL_TOOL_RE.test(name)) return true;
+  if (!name && Boolean(cmd)) return true;
+  return false;
 }
 
 function findCodexRolloutFile(payload) {
@@ -278,37 +358,60 @@ function lookupCodexExitCode(payload) {
   if (!rolloutPath) return null;
   try {
     const stat = fs.statSync(rolloutPath);
-    const readBytes = Math.min(stat.size, 131_072);
-    if (readBytes <= 0) return null;
+    if (stat.size <= 0) return null;
     const fd = fs.openSync(rolloutPath, "r");
-    let tail = "";
+    let pos = stat.size;
+    let scanned = 0;
+    let carry = "";
     try {
-      const buf = Buffer.allocUnsafe(readBytes);
-      fs.readSync(fd, buf, 0, readBytes, stat.size - readBytes);
-      tail = buf.toString("utf8");
+      while (pos > 0 && scanned < MAX_ROLLOUT_SCAN_BYTES) {
+        const chunkSize = Math.min(ROLLOUT_CHUNK_BYTES, pos);
+        pos -= chunkSize;
+        scanned += chunkSize;
+        const buf = Buffer.allocUnsafe(chunkSize);
+        fs.readSync(fd, buf, 0, chunkSize, pos);
+        const combined = buf.toString("utf8") + carry;
+        const lines = combined.split(/\r?\n/);
+        carry = pos > 0 ? lines.shift() || "" : "";
+        for (let i = lines.length - 1; i >= 0; i -= 1) {
+          const line = lines[i];
+          if (!line || !line.includes(toolUseId) || !line.includes("CommandExecution")) {
+            continue;
+          }
+          try {
+            const obj = JSON.parse(line);
+            const item = obj?.payload?.item;
+            if (
+              obj?.payload?.type === "item_completed" &&
+              item?.type === "CommandExecution" &&
+              item?.id === toolUseId &&
+              typeof item.exit_code === "number"
+            ) {
+              return item.exit_code;
+            }
+          } catch {
+            // Skip non-JSON or malformed line
+          }
+        }
+      }
+      if (carry && carry.includes(toolUseId) && carry.includes("CommandExecution")) {
+        try {
+          const obj = JSON.parse(carry);
+          const item = obj?.payload?.item;
+          if (
+            obj?.payload?.type === "item_completed" &&
+            item?.type === "CommandExecution" &&
+            item?.id === toolUseId &&
+            typeof item.exit_code === "number"
+          ) {
+            return item.exit_code;
+          }
+        } catch {
+          // Ignore malformed leading line
+        }
+      }
     } finally {
       fs.closeSync(fd);
-    }
-    const lines = tail.split(/\r?\n/);
-    for (let i = lines.length - 1; i >= 0; i -= 1) {
-      const line = lines[i];
-      if (!line || !line.includes(toolUseId) || !line.includes("CommandExecution")) {
-        continue;
-      }
-      try {
-        const obj = JSON.parse(line);
-        const item = obj?.payload?.item;
-        if (
-          obj?.payload?.type === "item_completed" &&
-          item?.type === "CommandExecution" &&
-          item?.id === toolUseId &&
-          typeof item.exit_code === "number"
-        ) {
-          return item.exit_code;
-        }
-      } catch {
-        // Ignore partial line at slice boundary
-      }
     }
   } catch {
     return null;
@@ -316,43 +419,69 @@ function lookupCodexExitCode(payload) {
   return null;
 }
 
-function extractExitCode(resp) {
+function extractExitCode(resp, allowGenericCode) {
   if (!resp || typeof resp !== "object") return null;
   if (typeof resp.exitCode === "number") return resp.exitCode;
   if (typeof resp.exit_code === "number") return resp.exit_code;
-  if (typeof resp.code === "number") return resp.code;
+  if (allowGenericCode && typeof resp.code === "number") return resp.code;
   return null;
 }
 
-function extractFailureFromObject(resp, cmd) {
-  if (resp.isError === true || resp.is_error === true || resp.success === false) {
-    return String(resp.error || resp.stderr || resp.message || "Tool execution failed");
-  }
-  const exitCode = extractExitCode(resp);
-  if (exitCode !== null && exitCode !== 0) {
-    if (exitCode === 1 && isBenignProbeCommand(cmd)) {
+function extractFailureFromObject(resp, cmd, shellTool) {
+  const exitCode = extractExitCode(resp, shellTool);
+  if (exitCode !== null) {
+    if (exitCode === 0) {
+      if (resp.isError === true || resp.is_error === true || resp.success === false) {
+        return String(resp.error || resp.stderr || resp.message || "Tool execution failed");
+      }
+      return null;
+    }
+    if (exitCode === 1 && shellTool && isBenignProbeCommand(cmd)) {
       return { benignProbe: true, message: `exit status ${exitCode}` };
     }
     return String(resp.stderr || resp.error || `Command exited with status ${exitCode}`);
   }
+  if (resp.isError === true || resp.is_error === true || resp.success === false) {
+    return String(resp.error || resp.stderr || resp.message || "Tool execution failed");
+  }
   return null;
 }
 
-function extractFailureFromString(respStr, cmd) {
+function extractLeadingExitCode(trimmed) {
+  const firstLine = trimmed.split(/\r?\n/, 1)[0].trim();
+  const m =
+    firstLine.match(/^Process exited with code\s+(-?\d+)\b/i) ||
+    firstLine.match(/^Exit code:?\s*(-?\d+)\b/i) ||
+    firstLine.match(/^exit\s*(?:code|status):?\s*(-?\d+)\b/i);
+  return m ? Number(m[1]) : null;
+}
+
+function extractFailureFromString(respStr, cmd, shellTool, isFailureEvent) {
   const trimmed = respStr.trim();
   if (!trimmed) return null;
-  if (isPureEchoCommand(cmd)) {
-    return null;
-  }
   if (trimmed.startsWith("{")) {
     try {
       const parsed = JSON.parse(trimmed);
       if (parsed && typeof parsed === "object") {
-        return extractFailureFromObject(parsed, cmd);
+        return extractFailureFromObject(parsed, cmd, shellTool);
       }
     } catch {
-      // Fall through to structured exit text matching
+      // Fall through to status line matching
     }
+  }
+  if (!shellTool && !isFailureEvent) {
+    return null;
+  }
+  const leadingCode = extractLeadingExitCode(trimmed);
+  if (leadingCode !== null) {
+    if (leadingCode === 0) return null;
+    if (leadingCode === 1 && shellTool && isBenignProbeCommand(cmd)) {
+      return { benignProbe: true, message: `exit status ${leadingCode}` };
+    }
+    return trimmed.slice(0, 240);
+  }
+  if (isPureEchoCommand(cmd)) {
+    return null;
   }
   const exitMatch =
     trimmed.match(/Process exited with code\s+(-?\d+)/i) ||
@@ -360,32 +489,38 @@ function extractFailureFromString(respStr, cmd) {
   if (exitMatch) {
     const code = Number(exitMatch[1]);
     if (code !== 0) {
-      if (code === 1 && isBenignProbeCommand(cmd)) {
+      if (code === 1 && shellTool && isBenignProbeCommand(cmd)) {
         return { benignProbe: true, message: `exit status ${code}` };
       }
       return trimmed.slice(0, 240);
     }
+    return null;
   }
-  const failedTestsMatch = trimmed.match(/\b([1-9]\d*)\s+tests?\s+failed\b/i);
-  if (failedTestsMatch) {
-    return trimmed.slice(0, 240);
+  if (shellTool) {
+    const failedTestsMatch = trimmed.match(/\b([1-9]\d*)\s+tests?\s+failed\b/i);
+    if (failedTestsMatch) {
+      return trimmed.slice(0, 240);
+    }
   }
   return null;
 }
 
 function extractFailure(payload, event, host) {
   const cmd = extractCommandString(payload);
+  const shellTool = isShellTool(payload, cmd);
+
   if (host === "antigravity") {
     if (!payload.error) return null;
     const errText = String(payload.error);
-    if (isBenignProbeCommand(cmd) && EXIT_ONE_TEXT_RE.test(errText)) {
+    if (shellTool && isBenignProbeCommand(cmd) && EXIT_ONE_TEXT_RE.test(errText.trim())) {
       return { benignProbe: true, message: errText };
     }
     return errText;
   }
+
   if (event === "PostToolUseFailure") {
     if (typeof payload.tool_response === "object" && payload.tool_response !== null) {
-      const objFailure = extractFailureFromObject(payload.tool_response, cmd);
+      const objFailure = extractFailureFromObject(payload.tool_response, cmd, shellTool);
       if (objFailure) return objFailure;
     }
     const errText = payload.error
@@ -393,15 +528,24 @@ function extractFailure(payload, event, host) {
       : typeof payload.tool_response === "string" && payload.tool_response
         ? payload.tool_response
         : "Tool execution failed";
-    if (isBenignProbeCommand(cmd) && EXIT_ONE_TEXT_RE.test(errText)) {
+    const leadingCode = extractLeadingExitCode(errText.trim());
+    if (leadingCode !== null) {
+      if (leadingCode === 1 && shellTool && isBenignProbeCommand(cmd)) {
+        return { benignProbe: true, message: errText };
+      }
+      return errText.slice(0, 240);
+    }
+    if (shellTool && isBenignProbeCommand(cmd) && EXIT_ONE_TEXT_RE.test(errText.trim())) {
       return { benignProbe: true, message: errText };
     }
     return errText;
   }
+
   if (payload.error) return String(payload.error);
   if (payload.is_error === true) return "Tool returned is_error=true";
   const resp = payload.tool_response;
-  if (host === "codex" && typeof resp === "string") {
+
+  if (host === "codex" && shellTool && typeof resp === "string") {
     const exactExitCode = lookupCodexExitCode(payload);
     if (exactExitCode !== null) {
       if (exactExitCode === 0) return null;
@@ -411,11 +555,12 @@ function extractFailure(payload, event, host) {
       return resp.trim() ? resp.trim().slice(0, 240) : `Command exited with status ${exactExitCode}`;
     }
   }
+
   if (typeof resp === "string") {
-    return extractFailureFromString(resp, cmd);
+    return extractFailureFromString(resp, cmd, shellTool, false);
   }
   if (resp && typeof resp === "object") {
-    return extractFailureFromObject(resp, cmd);
+    return extractFailureFromObject(resp, cmd, shellTool);
   }
   return null;
 }
@@ -433,65 +578,87 @@ function buildAbortReason(toolName, errorText, lang) {
 }
 
 function getAbortFile(stateFile) {
-  return stateFile.replace(/\.json$/, ".abort.json");
+  return stateFile ? stateFile.replace(/\.json$/, ".abort.json") : null;
 }
 
-function readAbort(abortFile) {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(abortFile, "utf8").replace(/^\uFEFF/, ""));
-    return parsed && typeof parsed.reason === "string" ? parsed : null;
-  } catch {
-    return null;
+function readAbort(abortFile, lang = "ko") {
+  if (!abortFile) {
+    return {
+      corrupted: true,
+      reason: buildAbortReason("state", "Abort state directory unavailable", lang),
+    };
   }
-}
-
-function writeAbort(abortFile, abortObj) {
   try {
-    fs.writeFileSync(abortFile, JSON.stringify(abortObj), "utf8");
-  } catch {
-    // Ignore abort persistence failures
+    const raw = fs.readFileSync(abortFile, "utf8").replace(/^\uFEFF/, "");
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.reason !== "string") {
+      return {
+        corrupted: true,
+        reason: buildAbortReason("state", "Abort marker is malformed", lang),
+      };
+    }
+    return parsed;
+  } catch (err) {
+    if (err && err.code === "ENOENT") {
+      return null;
+    }
+    return {
+      corrupted: true,
+      reason: buildAbortReason("state", `Failed to read abort marker (${err?.code || err?.message || "error"})`, lang),
+    };
   }
 }
 
 function clearAbort(abortFile) {
+  if (!abortFile) return { ok: false, error: "Abort file path unavailable" };
   try {
-    if (fs.existsSync(abortFile)) fs.unlinkSync(abortFile);
-  } catch {
-    // Ignore abort cleanup failures
+    fs.unlinkSync(abortFile);
+    return { ok: true, error: null };
+  } catch (err) {
+    if (err && err.code === "ENOENT") {
+      return { ok: true, error: null };
+    }
+    return { ok: false, error: String(err?.message || err) };
   }
-}
-
-function getPendingAbort(abortFile) {
-  return readAbort(abortFile);
 }
 
 function out(obj) {
   process.stdout.write(JSON.stringify(obj));
 }
 
-function handleAntigravity(event, payload, stateFile, abortFile, state) {
+function handleAntigravity(event, payload, stateFile, abortFile, state, ioError) {
+  if (ioError && (event === "PreToolUse" || event === "PreInvocation")) {
+    const msg = buildAbortReason("state", `Persistence unavailable: ${ioError}`, state.lang);
+    if (event === "PreToolUse") {
+      out({ decision: "deny", reason: msg });
+    } else {
+      out({ injectSteps: [{ errorMessage: { userMessage: msg } }], terminationBehavior: "terminate" });
+    }
+    return;
+  }
+
   if (event === "PreInvocation") {
-    const invNum =
-      typeof payload.invocationNum === "number" ? payload.invocationNum : null;
-    const userText =
-      typeof payload.lastUserInput === "string" ? payload.lastUserInput : "";
-    const pending = getPendingAbort(abortFile);
-    const activeInput = pending?.lastUserInput || state.lastUserInput;
-    const isNewPrompt =
-      invNum === 0 || (userText !== "" && userText !== activeInput);
+    const invNum = typeof payload.invocationNum === "number" ? payload.invocationNum : null;
+    const userText = typeof payload.lastUserInput === "string" ? payload.lastUserInput : "";
+    const pHash = hashPrompt(userText);
+    const isNewPrompt = invNum === 0 || (pHash !== "" && pHash !== state.promptHash);
     if (isNewPrompt) {
       state.consecutiveFailures = 0;
       state.seenToolIds = [];
-      state.failFastRequested = FAIL_FAST_PROMPT_RE.test(userText);
+      state.failFastRequested = detectFailFastRequested(userText);
       state.lang = detectLang(userText, state.lang);
-      state.lastUserInput = userText;
-      clearAbort(abortFile);
-      saveState(stateFile, state);
+      state.promptHash = pHash;
+      state.promptSeq += 1;
+      const cleared = clearAbort(abortFile);
+      atomicWriteJson(stateFile, state);
+      if (!cleared.ok) {
+        process.stderr.write(`Watugonnado failed to clear abort marker: ${cleared.error}\n`);
+      }
       out({});
       return;
     }
-    if (pending) {
-      // Keep abort active until a new user turn (invocationNum === 0 or changed lastUserInput)
+    const pending = readAbort(abortFile, state.lang);
+    if (pending && (pending.corrupted || pending.promptSeq === state.promptSeq)) {
       out({
         injectSteps: [{ errorMessage: { userMessage: pending.reason } }],
         terminationBehavior: "terminate",
@@ -502,23 +669,33 @@ function handleAntigravity(event, payload, stateFile, abortFile, state) {
     return;
   }
 
+  if (event === "PreToolUse") {
+    const pending = readAbort(abortFile, state.lang);
+    if (pending && (pending.corrupted || pending.promptSeq === state.promptSeq)) {
+      out({ decision: "deny", reason: pending.reason });
+      return;
+    }
+    out({ decision: "allow" });
+    return;
+  }
+
   if (event === "PostInvocation") {
-    const userText =
-      typeof payload.lastUserInput === "string" ? payload.lastUserInput : "";
-    const pending = getPendingAbort(abortFile);
-    const activeInput = pending?.lastUserInput || state.lastUserInput;
-    if (userText !== "" && userText !== activeInput) {
+    const userText = typeof payload.lastUserInput === "string" ? payload.lastUserInput : "";
+    const pHash = hashPrompt(userText);
+    if (pHash !== "" && pHash !== state.promptHash) {
       state.consecutiveFailures = 0;
       state.seenToolIds = [];
-      state.failFastRequested = FAIL_FAST_PROMPT_RE.test(userText);
+      state.failFastRequested = detectFailFastRequested(userText);
       state.lang = detectLang(userText, state.lang);
-      state.lastUserInput = userText;
+      state.promptHash = pHash;
+      state.promptSeq += 1;
       clearAbort(abortFile);
-      saveState(stateFile, state);
+      atomicWriteJson(stateFile, state);
       out({});
       return;
     }
-    if (pending) {
+    const pending = readAbort(abortFile, state.lang);
+    if (pending && (pending.corrupted || pending.promptSeq === state.promptSeq)) {
       out({
         injectSteps: [{ errorMessage: { userMessage: pending.reason } }],
         terminationBehavior: "terminate",
@@ -530,15 +707,33 @@ function handleAntigravity(event, payload, stateFile, abortFile, state) {
   }
 
   if (event === "PostToolUse") {
-    const toolId = String(payload.toolCall?.id || "");
     const toolName = String(payload.toolCall?.name || "");
-    if (toolId && state.seenToolIds.includes(toolId)) {
+    const toolId = String(payload.toolCall?.id || "");
+    const dedupKey = toolId || (typeof payload.stepIdx === "number" ? `step:${payload.stepIdx}:${toolName}` : "");
+    if (dedupKey && state.seenToolIds.includes(dedupKey)) {
       out({});
       return;
     }
+
+    const userText = String(payload.lastUserInput || "");
+    const pHash = hashPrompt(userText);
+    if (pHash && state.promptHash && pHash !== state.promptHash) {
+      // Stale PostToolUse from an earlier prompt
+      out({});
+      return;
+    }
+    if (userText.trim()) {
+      if (detectFailFastRequested(userText)) {
+        state.failFastRequested = true;
+      } else if (NEGATED_FAIL_FAST_RE.test(userText)) {
+        state.failFastRequested = false;
+      }
+      state.lang = detectLang(userText, state.lang);
+      if (!state.promptHash && pHash) state.promptHash = pHash;
+    }
+
     const failure = extractFailure(payload, event, "antigravity");
     if (!failure) {
-      // Read-only on success so a late success from an earlier turn can never race with state/abort
       out({});
       return;
     }
@@ -546,32 +741,22 @@ function handleAntigravity(event, payload, stateFile, abortFile, state) {
       out({});
       return;
     }
-    if (toolId) {
-      state.seenToolIds = [...state.seenToolIds.slice(-31), toolId];
+
+    if (dedupKey) {
+      state.seenToolIds = [...state.seenToolIds.slice(-31), dedupKey];
     }
     state.consecutiveFailures += 1;
-    const userText = String(payload.lastUserInput || "");
-    if (FAIL_FAST_PROMPT_RE.test(userText)) {
-      state.failFastRequested = true;
-    }
-    if (userText.trim()) {
-      state.lang = detectLang(userText, state.lang);
-      state.lastUserInput = userText;
-    }
     const errMsg = typeof failure === "string" ? failure : failure.message;
-    if (
-      state.failFastRequested ||
-      CRITICAL_TOOL_RE.test(toolName) ||
-      FATAL_ERROR_RE.test(errMsg) ||
-      state.consecutiveFailures >= 1
-    ) {
-      writeAbort(abortFile, {
-        reason: buildAbortReason(toolName, errMsg, state.lang),
-        ts: Date.now(),
-        lastUserInput: state.lastUserInput,
-      });
+    const writeRes = atomicWriteJson(abortFile, {
+      reason: buildAbortReason(toolName, errMsg, state.lang),
+      ts: Date.now(),
+      promptHash: state.promptHash,
+      promptSeq: state.promptSeq,
+    });
+    if (!writeRes.ok) {
+      process.stderr.write(`Watugonnado failed to persist abort marker: ${writeRes.error}\n`);
     }
-    saveState(stateFile, state);
+    atomicWriteJson(stateFile, state);
     out({});
     return;
   }
@@ -579,23 +764,52 @@ function handleAntigravity(event, payload, stateFile, abortFile, state) {
   out({});
 }
 
-function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state) {
+function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, ioError) {
+  if (ioError && (event === "PreToolUse" || event === "UserPromptSubmit")) {
+    process.stderr.write(`Watugonnado persistence failure: ${ioError}\n`);
+    if (event === "PreToolUse") process.exit(2);
+  }
+
   if (event === "UserPromptSubmit") {
     const promptText = String(payload.prompt || payload.user_prompt || "");
+    if (state.lastObservedTurnId && !state.retiredTurnIds.includes(state.lastObservedTurnId)) {
+      state.retiredTurnIds = [...state.retiredTurnIds.slice(-15), state.lastObservedTurnId];
+    }
+    state.activeTurnId = typeof payload.turn_id === "string" ? payload.turn_id : "";
+    state.lastObservedTurnId = "";
     state.consecutiveFailures = 0;
     state.seenToolIds = [];
-    state.failFastRequested = FAIL_FAST_PROMPT_RE.test(promptText);
+    state.failFastRequested = detectFailFastRequested(promptText);
     state.lang = detectLang(promptText, state.lang);
-    state.lastUserInput = promptText;
-    clearAbort(abortFile);
-    saveState(stateFile, state);
+    state.promptHash = hashPrompt(promptText);
+    state.promptSeq += 1;
+    const cleared = clearAbort(abortFile);
+    const saved = atomicWriteJson(stateFile, state);
+    if (!cleared.ok) {
+      process.stderr.write(`Watugonnado failed to clear abort marker: ${cleared.error}\n`);
+    }
+    if (!saved.ok) {
+      process.stderr.write(`Watugonnado failed to save state: ${saved.error}\n`);
+    }
     out({});
     return;
   }
 
+  const incomingTurnId = typeof payload.turn_id === "string" ? payload.turn_id : "";
+
   if (event === "PreToolUse") {
-    const pending = getPendingAbort(abortFile);
-    if (pending) {
+    if (incomingTurnId && !state.activeTurnId && !state.retiredTurnIds.includes(incomingTurnId)) {
+      state.activeTurnId = incomingTurnId;
+      state.lastObservedTurnId = incomingTurnId;
+      atomicWriteJson(stateFile, state);
+    }
+    const pending = readAbort(abortFile, state.lang);
+    if (
+      pending &&
+      (pending.corrupted ||
+        (pending.promptSeq === state.promptSeq &&
+          (!pending.turnId || !incomingTurnId || pending.turnId === incomingTurnId)))
+    ) {
       process.stderr.write(pending.reason + "\n");
       process.exit(2);
     }
@@ -604,15 +818,30 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state) 
   }
 
   if (event === "PostToolUseFailure" || event === "PostToolUse") {
+    if (incomingTurnId) {
+      if (state.retiredTurnIds.includes(incomingTurnId)) {
+        out({});
+        return;
+      }
+      if (state.activeTurnId && incomingTurnId !== state.activeTurnId) {
+        out({});
+        return;
+      }
+      if (!state.activeTurnId) {
+        state.activeTurnId = incomingTurnId;
+      }
+      state.lastObservedTurnId = incomingTurnId;
+    }
+
     const toolId = String(payload.tool_use_id || "");
     const toolName = String(payload.tool_name || "");
     if (toolId && state.seenToolIds.includes(toolId)) {
       out({});
       return;
     }
+
     const failure = extractFailure(payload, event, host);
     if (!failure) {
-      // Read-only on success so a late success from an earlier turn can never race with state/abort
       out({});
       return;
     }
@@ -620,30 +849,29 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state) 
       out({});
       return;
     }
+
     if (toolId) {
       state.seenToolIds = [...state.seenToolIds.slice(-31), toolId];
     }
     state.consecutiveFailures += 1;
     const errMsg = typeof failure === "string" ? failure : failure.message;
-    const shouldAbort =
-      state.failFastRequested ||
-      CRITICAL_TOOL_RE.test(toolName) ||
-      FATAL_ERROR_RE.test(errMsg) ||
-      state.consecutiveFailures >= 1;
-
-    if (shouldAbort) {
-      const reason = buildAbortReason(toolName, errMsg, state.lang);
-      writeAbort(abortFile, { reason, ts: Date.now() });
-      saveState(stateFile, state);
-      out({
-        continue: false,
-        stopReason: reason,
-      });
-      return;
+    const reason = buildAbortReason(toolName, errMsg, state.lang);
+    const writeRes = atomicWriteJson(abortFile, {
+      reason,
+      ts: Date.now(),
+      promptSeq: state.promptSeq,
+      turnId: incomingTurnId || state.activeTurnId || "",
+    });
+    const saved = atomicWriteJson(stateFile, state);
+    if (!writeRes.ok || !saved.ok) {
+      process.stderr.write(
+        `Watugonnado persistence warning: ${writeRes.error || saved.error}\n`
+      );
     }
-
-    saveState(stateFile, state);
-    out({});
+    out({
+      continue: false,
+      stopReason: reason,
+    });
     return;
   }
 
@@ -652,23 +880,43 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state) 
 
 function main() {
   const cli = parseArgs(process.argv.slice(2));
-  const payload = readPayload();
-  if (!payload) {
+  const input = readPayloadResult();
+
+  if (input.kind === "malformed") {
+    process.stderr.write(`Watugonnado malformed hook payload: ${input.error}\n`);
+    if (cli.event === "PreToolUse") {
+      if (cli.host === "antigravity") {
+        out({ decision: "deny", reason: `Malformed hook payload: ${input.error}` });
+      } else {
+        process.exit(2);
+      }
+      return;
+    }
     out({});
     return;
   }
 
+  if (input.kind === "empty" || !input.payload) {
+    if (cli.host === "antigravity" && cli.event === "PreToolUse") {
+      out({ decision: "allow" });
+    } else {
+      out({});
+    }
+    return;
+  }
+
+  const payload = input.payload;
   const host = detectHost(cli, payload);
   const event = payload.hookEventName || payload.hook_event_name || cli.event || "";
-  const sessionId = payload.conversationId || payload.session_id || "default";
-  const stateFile = getStateFile(sessionId);
+  const sessionId = payload.conversationId || payload.session_id || "";
+  const { stateFile, ioError } = getStateFile(host, sessionId);
   const abortFile = getAbortFile(stateFile);
   const state = loadState(stateFile);
 
   if (host === "antigravity") {
-    handleAntigravity(event, payload, stateFile, abortFile, state);
+    handleAntigravity(event, payload, stateFile, abortFile, state, ioError);
   } else {
-    handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state);
+    handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, ioError);
   }
 }
 

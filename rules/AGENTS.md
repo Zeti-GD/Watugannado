@@ -16,7 +16,7 @@ You must follow the **Watugonnado** workflow discipline for all multi-step tasks
 
 1. **Continuous Visibility While Active**: Whenever a Todo list is active (i.e., any item is `Pending`, `In progress`, or `Blocked`), **every response must begin with the status header and the full Markdown Todo checklist**, updated for the current phase.
 2. **Single Active Step Constraint**: At most **one** top-level step (and at most one sub-step under it) may have the status `In progress` at any time. Finish, skip, cancel, revise, or block the active step before transitioning the next step to `In progress`.
-3. **No Premature Completion**: Never stop or declare a task finished while any Todo item remains `Pending`, `In progress`, or `Blocked`.
+3. **No Premature Completion**: Never declare a task finished while any Todo item remains `Pending`, `In progress`, or `Blocked`. When pausing on `Blocked`, keep the checklist open in `Status: Blocked` rather than falsely marking it `Completed`. For audit or review tasks whose deliverable is reporting defects in a target system, finding defects in the target does not block completing the audit deliverable once the audit checks themselves pass.
 
 ---
 
@@ -36,7 +36,7 @@ Never delete or silently drop a SpellDeck step or a previously registered Todo i
 7. **Blocked** (`차단됨`): `- [ ] 7. <Step Title> — Blocked (blocked: <failed action, exact error, & resolution>)` *(Korean: `- [ ] 7. <단계명> — 차단됨 (blocked: <실패 행동·원인 및 해제 조건>)`)*
 
 ### Mandatory Gate & Reopening Rules
-- **Mandatory No-Skip Gate**: `Verify & Prove` and `Clean Up & Final Review / Delivery` carry `(Mandatory: no skip)` and **cannot** be bypassed with `skip:`.
+- **Mandatory No-Skip Gate**: `Verify & Prove`, `Clean Up & Final Review`, `Clean Up & Final Delivery`, and `Clean Up & Audit Trail` carry `(Mandatory: no skip)` and **cannot** be bypassed with `skip:`.
 - **Reopening**: If new evidence or scope changes make a `Skipped` or `Cancelled` step necessary again, remove the strikethrough and tag and restore it to `Pending` or `In progress`.
 
 ### Status Header Format

@@ -31,7 +31,7 @@ AI coding agents often skip planning, silently drop failed or inconvenient steps
 1. **No skipped structure**: Every multi-step task starts by matching a canonical SpellDeck and copying its top-level steps verbatim into a visible Todo checklist.
 2. **No silent omissions**: Steps are never deleted mid-task. Every step remains in the audit trail with one of 7 explicit statuses.
 3. **No silent fallbacks**: When a critical tool, model call, delegation, or command fails, the runtime guard hook (`watugonnado-guard.mjs`) halts execution immediately instead of letting the agent work around the failure silently.
-4. **No unverified "done" claims**: Every SpellDeck ends with two `(Mandatory: no skip)` gates—`Verify & Prove` and `Clean Up & Final Review / Delivery`—backed by concrete execution evidence.
+4. **No unverified "done" claims**: Every SpellDeck ends with two `(Mandatory: no skip)` gates—`Verify & Prove` and its final cleanup step (`Clean Up & Final Review`, `Clean Up & Final Delivery`, or `Clean Up & Audit Trail`)—backed by concrete execution evidence.
 
 ---
 
@@ -135,17 +135,16 @@ Watugonnado enforces a strict **No Silent Fallback / No Blind Retry** policy bot
 
 1. **Cross-Harness Detection**: Automatically detects `antigravity`, `claude`, or `codex` from CLI flags (`--host=...`), payload shape, or environment variables (`CLAUDECODE`, `CODEX_HOME`, etc.).
 2. **Failure Signal Detection**:
-   - Critical tool failures (`invoke_subagent`, `run_workflow`, `swarm`, `write_file`, `edit_file`, `apply_patch`, `agent`, `task`, etc.)
-   - Fatal error patterns (`model`, `slug`, `quota`, `capacity`, `rate limit`, `unauthorized`, `forbidden`, `permission denied`, `unsupported`)
-   - Non-zero command exit codes (including Codex rollout JSONL inspection for `CommandExecution` items and structured/text exit-code parsing)
-   - Explicit fail-test output (`N tests failed`)
-   - User-requested strict fail-fast prompts (`fail-fast`, `stop on fail`, `실패 시 중단`, etc.)
-3. **Benign Probe Filtering**: Single non-chained probes where exit code `1` normally means "no match / absent" (such as `grep`, `rg`, `findstr`, `select-string`, `test-path`, `where`, `which`, `test -e/-f/-d`, `git diff --quiet`) and pure echo commands (`echo`, `printf`, `write-output`, `write-host`) are ignored unless strict fail-fast was explicitly requested by the user.
+   - Halts on any non-exempt tool error (`payload.error`, `is_error`, non-zero exit codes, structured error flags, or explicit failure events)
+   - Decodes shell exit codes from host payloads (including chunked backward Codex rollout JSONL inspection for `CommandExecution` items) and restricts `code` / text failure heuristics to shell tools
+   - Explicit fail-test output (`N tests failed`) on shell runs without an authoritative `0` status
+   - User-requested strict fail-fast prompts (`fail-fast`, `stop on fail`, `실패 시 중단`, etc.), ignoring negated instructions
+3. **Benign Probe Filtering**: Single non-chained shell probes where authoritative exit code `1` normally means "no match / absent" (such as `grep`, `rg`, `findstr`, `select-string`, `test-path`, `where`, `which`, `test -e/-f/-d`, `git diff --quiet`) are ignored unless strict fail-fast was explicitly requested; pure echo commands (`echo`, `printf`, `write-output`, `write-host`) only suppress text heuristics, never real non-zero exit codes.
 4. **Hard Execution Block**:
-   - Writes a session-scoped `.abort.json` marker in `PLUGIN_DATA` / `CLAUDE_PLUGIN_DATA` / `os.tmpdir()/watugonnado-guard`.
-   - **Antigravity**: Terminates the turn via `PreInvocation` / `PostInvocation` (`terminationBehavior: "terminate"`) with an injected error message.
-   - **Claude Code & Codex**: Returns `{ continue: false, stopReason }` on `PostToolUse` / `PostToolUseFailure` and blocks subsequent `PreToolUse` calls with exit code `2`.
-   - **Auto-Reset on New Turn**: Clears the abort state automatically on the next user prompt (`UserPromptSubmit` or `PreInvocation` with a new prompt / `invocationNum === 0`), adapting abort messages to English or Korean based on user input.
+   - Writes a host- and session-scoped `.abort.json` marker atomically in `PLUGIN_DATA` / `CLAUDE_PLUGIN_DATA` / `os.tmpdir()/watugonnado-guard` with turn-ID isolation and hashed prompt tracking (`promptHash`).
+   - **Antigravity**: Denies subsequent same-turn tool calls via `PreToolUse` (`{ decision: "deny", reason }`) and terminates the turn via `PreInvocation` / `PostInvocation` (`terminationBehavior: "terminate"`).
+   - **Claude Code & Codex**: Returns `{ continue: false, stopReason }` on `PostToolUse` (and `PostToolUseFailure` on Claude Code) and blocks subsequent `PreToolUse` calls with exit code `2`.
+   - **Auto-Reset on New Turn**: Clears the abort state automatically on the next user prompt (`UserPromptSubmit` or `PreInvocation` with a new prompt / `invocationNum === 0`) while ignoring stale events from retired turns, adapting abort messages to English or Korean based on user input.
 
 ---
 
@@ -160,7 +159,7 @@ Watugonnado enforces a strict **No Silent Fallback / No Blind Retry** policy bot
 3. **Level 3 — Static, Structural & Schema Verification**: Running typecheckers, compilers, linters, JSON/YAML/TOML parsers, and filesystem/reference checks.
 4. **Level 4 — Document, Epistemic Label & Artifact Completeness Audit**: Checking every user requirement, validating file paths/links/encoding, ensuring zero placeholders, and confirming no checkable claim was left as `(guess)`.
 
-When a project lacks an existing test suite, `watugonnado-verify` builds a 4-check dynamic routine (**Happy-Path Load**, **Failure / Fail-Fast Contract**, **Cross-Harness & Regression**, **Clean Workspace**), verifies that no temporary scripts or debug files remain, and requires a structured `(Verification Proof Report)` with a `PASS` or `FAIL` verdict.
+When a project lacks an existing test suite, `watugonnado-verify` builds a dynamic checklist of 2–5 checks (for example **Happy-Path Load**, **Failure / Fail-Fast Contract**, **Cross-Harness & Regression**, and **Clean Workspace**), verifies that no temporary scripts or debug files remain, and requires a structured `(Verification Proof Report)` with a `PASS` or `FAIL` verdict.
 
 ---
 
@@ -179,9 +178,9 @@ Every conversational turn follows four strict reporting rules:
 
 | Host Harness | Manifest / Rules | Native Todo Sync | Hard Fail-Fast Hook Events |
 | :--- | :--- | :--- | :--- |
-| **Antigravity** | [`plugin.json`](./plugin.json), [`hooks.json`](./hooks.json), [`rules/AGENTS.md`](./rules/AGENTS.md) | Markdown checklist | `PreInvocation`, `PostToolUse`, `PostInvocation` |
+| **Antigravity** | [`plugin.json`](./plugin.json), [`hooks.json`](./hooks.json), [`rules/AGENTS.md`](./rules/AGENTS.md) | Markdown checklist | `PreInvocation`, `PreToolUse`, `PostToolUse`, `PostInvocation` |
 | **Claude Code** | [`.claude-plugin/plugin.json`](./.claude-plugin/plugin.json), [`hooks/hooks.json`](./hooks/hooks.json) | `TodoWrite` + Markdown | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure` |
-| **Codex** | [`.codex-plugin/plugin.json`](./.codex-plugin/plugin.json), [`hooks/hooks.json`](./hooks/hooks.json) | `update_plan` + Markdown | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure` |
+| **Codex** | [`.codex-plugin/plugin.json`](./.codex-plugin/plugin.json), [`hooks/hooks.json`](./hooks/hooks.json) | `update_plan` + Markdown | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` (`PostToolUseFailure` is Claude-specific) |
 
 ### Repository Layout
 

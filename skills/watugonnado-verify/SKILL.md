@@ -80,7 +80,8 @@ When completing `Verify & Prove`, include a concise **Verification Proof Report*
 *(English replies use `(Verification Proof Report)` and `(measured)` / `(inferred)`.)*
 
 ### Handling Verification Failure (Action Fail-Fast & Backtracking)
-- If **any** verification check fails:
+- If **any** verification check on the agent's own deliverable fails:
   - Set the verdict to `FAIL`.
   - Keep `Verify & Prove` uncompleted (`Blocked` or `In progress`).
   - Do not silently ignore or skip the failed check. Follow **Action Fail-Fast** (halt and report if a critical/user-gated action failed) or backtrack in `Step-by-Step` mode to get corrective approval.
+- **Audit vs. Target Verdict Separation**: For read-only audits or reviews whose goal is to detect defects in a target artifact, keep separate verdicts for the audit execution itself (`PASS` when audit checks ran accurately and left the workspace clean) and the target artifact's defect findings.

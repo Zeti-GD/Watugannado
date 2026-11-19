@@ -31,7 +31,7 @@ AI コーディングエージェントは、計画を飛ばしたり、失敗�
 1. **手順の省略を防止**: すべての複数ステップ作業は、まず標準スペルデッキ（SpellDeck）のいずれかに割り当て、最上位ステップを原文どおり Todo チェックリストへコピーして開始します。
 2. **暗黙の削除を禁止**: 作業途中で項目を削除することはできません。すべての項目は 7 つの公式ステータスのいずれかで履歴に残ります。
 3. **無断フォールバックを遮断**: 重要なツール、モデル呼び出し、サブエージェント委譲、コマンドが失敗した場合、ランタイムガードフック（`watugonnado-guard.mjs`）が後続処理を即座に停止させ、エージェントによる勝手な回避を防ぎます。
-4. **根拠なき完了宣言を禁止**: 各スペルデッキの最後にある 2 つのステップ（`Verify & Prove` と `Clean Up & Final Review / Delivery`）は `(Mandatory: no skip)` であり、実行証拠なしには完了にできません。
+4. **根拠なき完了宣言を禁止**: 各スペルデッキの最後にある 2 つのステップ（`Verify & Prove` と最終整理ステップ `Clean Up & Final Review`・`Clean Up & Final Delivery`・`Clean Up & Audit Trail`）は `(Mandatory: no skip)` であり、実行証拠なしには完了にできません。
 
 ---
 
@@ -135,17 +135,16 @@ Watugonnado は、ルール定義（[`rules/AGENTS.md`](./rules/AGENTS.md)）と
 
 1. **クロスハーネス自動判定**: CLI フラグ（`--host=...`）、ペイロード形式、環境変数（`CLAUDECODE`、`CODEX_HOME` など）から `antigravity`・`claude`・`codex` を自動判別します。
 2. **失敗シグナル検知**:
-   - 重要ツールの失敗（`invoke_subagent`、`run_workflow`、`swarm`、`write_file`、`edit_file`、`apply_patch`、`agent`、`task` など）
-   - 致命的エラー語句（`model`、`slug`、`quota`、`capacity`、`rate limit`、`unauthorized`、`forbidden`、`permission denied`、`unsupported`）
-   - 0 以外のコマンド終了コード（Codex では rollout JSONL の `CommandExecution` から正確な `exit_code` を参照）
-   - テスト失敗出力（`N tests failed`）
-   - ユーザーが明示した即停止プロンプト（`fail-fast`、`stop on fail`、`실패 시 중단` など）
-3. **無害なプローブコマンドの除外**: パイプ等で連結されておらず終了コード `1` が「該当なし・不在」を意味する単一コマンド（`grep`、`rg`、`findstr`、`select-string`、`test-path`、`where`、`which`、`test -e/-f/-d`、`git diff --quiet`）および純粋な出力コマンド（`echo`、`printf`、`write-output`、`write-host`）は、ユーザーが厳格な Fail-Fast を明示しない限り誤検知しません。
+   - 例外対象を除くすべてのツール失敗で即座に停止（`payload.error`、`is_error`、0 以外の終了コード、構造化エラーフラグ、明示的失敗イベント）
+   - ホストペイロードからのシェル終了コード判定（Codex rollout JSONL のチャンク逆方向検索による `CommandExecution` 参照を含む）およびシェルツール限定の `code`・テキストヒューリスティック
+   - 権威ある終了コード `0` を伴わないシェル実行のテスト失敗出力（`N tests failed`）
+   - ユーザーが明示した即停止プロンプト（`fail-fast`、`stop on fail`、`실패 시 중단` など、否定表現は除外）
+3. **無害なプローブコマンドの除外**: パイプ等で連結されておらず権威ある終了コード `1` が「該当なし・不在」を意味する単一シェルコマンド（`grep`、`rg`、`findstr`、`select-string`、`test-path`、`where`、`which`、`test -e/-f/-d`、`git diff --quiet`）は、ユーザーが厳格な Fail-Fast を明示しない限り誤検知しません。純粋な出力コマンド（`echo`、`printf`、`write-output`、`write-host`）はテキストヒューリスティックのみを抑制し、実際の非ゼロ終了コードは無視しません。
 4. **実行の強制停止と自動リセット**:
-   - `PLUGIN_DATA`、`CLAUDE_PLUGIN_DATA`、または `os.tmpdir()/watugonnado-guard` にセッション単位の `.abort.json` を記録します。
-   - **Antigravity**: `PreInvocation` / `PostInvocation` で `terminationBehavior: "terminate"` とエラーメッセージを返し、ターンを終了させます。
-   - **Claude Code・Codex**: `PostToolUse` / `PostToolUseFailure` で `{ continue: false, stopReason }` を返し、後続の `PreToolUse` を終了コード `2` でブロックします。
-   - **新規ターンでの自動解除**: 次のユーザープロンプトが入力されると中断状態を自動的にクリアし、入力言語（英語/韓国語）に応じた停止メッセージを表示します。
+   - `PLUGIN_DATA`、`CLAUDE_PLUGIN_DATA`、または `os.tmpdir()/watugonnado-guard` にホスト・セッション単位で名前空間化された `.abort.json` をアトミックに記録し、`turn_id` とプロンプトハッシュ（`promptHash`）でターンを分離します。
+   - **Antigravity**: `PreToolUse` で `{ decision: "deny", reason }` を返して同一ターン内の後続ツール呼び出しを即座に遮断し、`PreInvocation` / `PostInvocation` で `terminationBehavior: "terminate"` によりターンを終了させます。
+   - **Claude Code・Codex**: `PostToolUse`（および Claude Code の `PostToolUseFailure`）で `{ continue: false, stopReason }` を返し、後続の `PreToolUse` を終了コード `2` でブロックします。
+   - **新規ターンでの自動解除**: 次のユーザープロンプトが入力されると過去ターンの遅延イベントを無視しつつ中断状態を自動的にクリアし、入力言語に応じた停止メッセージを表示します。
 
 ---
 
@@ -160,7 +159,7 @@ Watugonnado は、ルール定義（[`rules/AGENTS.md`](./rules/AGENTS.md)）と
 3. **Level 3 — 静的・構造・スキーマ検証**: 型チェッカー、コンパイラ、リンター、JSON/YAML/TOML パーサー、ファイルパスやシンボル参照の整合性確認
 4. **Level 4 — ドキュメント・認識ラベル・成果物完全性監査**: 要件網羅、リンクとエンコーディングの正常性、プレースホルダー不在、検証可能な項目が `(guess)` のまま残っていないかの確認
 
-既存のテストスイートがない場合でも 4 つの動的チェック（**正常系ロード**、**失敗/Fail-Fast 契約**、**クロスハーネスと回帰確認**、**クリーンワークスペース確認**）を組み立てて実行し、一時スクリプトが残っていないことを確認したうえで、`PASS` または `FAIL` 判定を含む `(Verification Proof Report)` を出力します。
+既存のテストスイートがない場合でも `2–5` 個の動的チェック（例 **正常系ロード**、**失敗/Fail-Fast 契約**、**クロスハーネスと回帰確認**、**クリーンワークスペース確認**）を組み立てて実行し、一時スクリプトが残っていないことを確認したうえで、`PASS` または `FAIL` 判定を含む `(Verification Proof Report)` を出力します。
 
 ---
 
@@ -179,9 +178,9 @@ Watugonnado は、ルール定義（[`rules/AGENTS.md`](./rules/AGENTS.md)）と
 
 | ホストハーネス | マニフェスト / ルール | ネイティブ Todo 同期 | Fail-Fast フックイベント |
 | :--- | :--- | :--- | :--- |
-| **Antigravity** | [`plugin.json`](./plugin.json), [`hooks.json`](./hooks.json), [`rules/AGENTS.md`](./rules/AGENTS.md) | Markdown チェックリスト | `PreInvocation`, `PostToolUse`, `PostInvocation` |
+| **Antigravity** | [`plugin.json`](./plugin.json), [`hooks.json`](./hooks.json), [`rules/AGENTS.md`](./rules/AGENTS.md) | Markdown チェックリスト | `PreInvocation`, `PreToolUse`, `PostToolUse`, `PostInvocation` |
 | **Claude Code** | [`.claude-plugin/plugin.json`](./.claude-plugin/plugin.json), [`hooks/hooks.json`](./hooks/hooks.json) | `TodoWrite` + Markdown | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure` |
-| **Codex** | [`.codex-plugin/plugin.json`](./.codex-plugin/plugin.json), [`hooks/hooks.json`](./hooks/hooks.json) | `update_plan` + Markdown | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure` |
+| **Codex** | [`.codex-plugin/plugin.json`](./.codex-plugin/plugin.json), [`hooks/hooks.json`](./hooks/hooks.json) | `update_plan` + Markdown | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`（`PostToolUseFailure` は Claude 専用） |
 
 ### リポジトリ構成
 
