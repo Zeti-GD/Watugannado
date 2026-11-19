@@ -8,10 +8,10 @@ const SHELL_TOOL_RE =
   /^(run_command|exec_command|shell|shell_command|local_shell|bash|powershell|cmd|terminal)$/i;
 
 const FAIL_FAST_PROMPT_RE =
-  /실패\s*(시|하면|할\s*때).*(중단|멈춰|정지|스톱)|안\s*되면.*(멈춰|중단|정지)|fail[- ]?fast|stop\s+on\s+fail/i;
+  /실패\s*(시|하면|할\s*때).*(중단|멈춰|정지|스톱)|안\s*되면.*(멈춰|중단|정지)|fail[- ]?fast|stop\s+on\s+fail(?:ure)?/i;
 
 const NEGATED_FAIL_FAST_RE =
-  /\b(?:do\s+not|don't|never|not|no|disable|without|turn\s+off|skip|ignore)\s+(?:stop\s+on\s+fail|fail[- ]?fast)\b|(?:실패\s*(?:시|하면|해도)|안\s*돼도).*(?:중단|멈추|정지|스톱)\s*(?:하지\s*마|마|말|않|비활성화|꺼|끄|해제)|(?:fail[- ]?fast|즉시\s*중단)\s*(?:비활성화|해제|꺼|끄고)/i;
+  /\b(?:do\s+not|don't|never|not|no|disable|without|turn\s+off|skip|ignore)\s+(?:stop\s+on\s+fail(?:ure)?|fail[- ]?fast)\b|(?:실패\s*(?:시|하면|해도)|안\s*돼도).*(?:중단|멈추|정지|스톱)\s*(?:하지\s*마|마|말|않|비활성화|꺼|끄|해제)|(?:fail[- ]?fast|즉시\s*중단)\s*(?:비활성화|해제|꺼|끄고)/i;
 
 const EXIT_ONE_TEXT_RE = /^(?:exit\s*(?:code|status)|code)\s*:?\s*1\b|^exit\s*1$/im;
 const BENIGN_SINGLE_PROBES = new Set([
@@ -241,6 +241,24 @@ function getStateFile(host, sessionId) {
   return { stateFile: path.join(baseDir, `${hash}.json`), ioError: null };
 }
 
+function getEmergencyAbortFile(stateFile) {
+  if (!stateFile) return null;
+  const base = path.basename(stateFile).replace(/\.json$/, ".abort.json");
+  return path.join(os.tmpdir(), "watugonnado-guard-emergency", base);
+}
+
+function writeEmergencyAbort(abortFile, abortObj) {
+  const emPath = getEmergencyAbortFile(abortFile ? abortFile.replace(/\.abort\.json$/, ".json") : null);
+  if (!emPath) return { ok: false, error: "Emergency path unavailable" };
+  try {
+    fs.mkdirSync(path.dirname(emPath), { recursive: true });
+    fs.writeFileSync(emPath, JSON.stringify(abortObj), "utf8");
+    return { ok: true, error: null };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+}
+
 function defaultState() {
   return {
     failFastRequested: false,
@@ -255,11 +273,12 @@ function defaultState() {
     promptSeq: 0,
     pendingAbort: null,
     clearFailedError: "",
+    stateCorrupted: false,
   };
 }
 
 function loadState(filePath) {
-  if (!filePath) return defaultState();
+  if (!filePath) return { ...defaultState(), stateCorrupted: true };
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, ""));
     return {
@@ -275,9 +294,13 @@ function loadState(filePath) {
       promptSeq: Number(parsed.promptSeq) || 0,
       pendingAbort: parsed.pendingAbort && typeof parsed.pendingAbort === "object" ? parsed.pendingAbort : null,
       clearFailedError: typeof parsed.clearFailedError === "string" ? parsed.clearFailedError : "",
+      stateCorrupted: false,
     };
-  } catch {
-    return defaultState();
+  } catch (err) {
+    if (err && err.code === "ENOENT") {
+      return defaultState();
+    }
+    return { ...defaultState(), stateCorrupted: true };
   }
 }
 
@@ -627,15 +650,18 @@ function readAbort(abortFile, lang = "ko") {
 
 function clearAbort(abortFile) {
   if (!abortFile) return { ok: false, error: "Abort file path unavailable" };
-  try {
-    fs.unlinkSync(abortFile);
-    return { ok: true, error: null };
-  } catch (err) {
-    if (err && err.code === "ENOENT") {
-      return { ok: true, error: null };
+  let firstErr = null;
+  for (const target of [abortFile, getEmergencyAbortFile(abortFile.replace(/\.abort\.json$/, ".json"))]) {
+    if (!target) continue;
+    try {
+      fs.unlinkSync(target);
+    } catch (err) {
+      if (!err || err.code !== "ENOENT") {
+        firstErr = firstErr || String(err?.message || err);
+      }
     }
-    return { ok: false, error: String(err?.message || err) };
   }
+  return firstErr ? { ok: false, error: firstErr } : { ok: true, error: null };
 }
 
 function out(obj) {
@@ -649,15 +675,35 @@ function resolvePendingAbort(abortFile, state, incomingTurnId = "") {
       reason: buildAbortReason("state", `Failed to clear previous abort: ${state.clearFailedError}`, state.lang),
     };
   }
+  const emFile = abortFile ? getEmergencyAbortFile(abortFile.replace(/\.abort\.json$/, ".json")) : null;
+  if (emFile && fs.existsSync(emFile)) {
+    const fromEm = readAbort(emFile, state.lang);
+    if (
+      fromEm &&
+      (fromEm.corrupted ||
+        state.stateCorrupted ||
+        (fromEm.promptSeq === state.promptSeq &&
+          (!fromEm.turnId || !incomingTurnId || fromEm.turnId === incomingTurnId)))
+    ) {
+      return fromEm;
+    }
+  }
   const fromFile = readAbort(abortFile, state.lang);
   if (fromFile) {
     if (
       fromFile.corrupted ||
+      state.stateCorrupted ||
       (fromFile.promptSeq === state.promptSeq &&
         (!fromFile.turnId || !incomingTurnId || fromFile.turnId === incomingTurnId))
     ) {
       return fromFile;
     }
+  }
+  if (state.stateCorrupted) {
+    return {
+      corrupted: true,
+      reason: buildAbortReason("state", "Session state file is corrupted or unreadable", state.lang),
+    };
   }
   const fromState = state.pendingAbort;
   if (
@@ -696,6 +742,9 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
     const isNewPrompt = invNum === 0 || (pHash !== "" && pHash !== state.promptHash && !isRetired);
     if (isNewPrompt) {
       retireAntigravityPrompt(state, pHash);
+      if (pHash) {
+        state.retiredPromptHashes = state.retiredPromptHashes.filter((h) => h !== pHash);
+      }
       state.consecutiveFailures = 0;
       state.seenToolIds = [];
       state.failFastRequested = detectFailFastRequested(userText);
@@ -703,6 +752,7 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
       state.promptHash = pHash;
       state.promptSeq += 1;
       state.pendingAbort = null;
+      state.stateCorrupted = false;
       const cleared = clearAbort(abortFile);
       state.clearFailedError = cleared.ok ? "" : cleared.error;
       atomicWriteJson(stateFile, state);
@@ -778,7 +828,11 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
 
     const userText = String(payload.lastUserInput || "");
     const pHash = hashPrompt(userText);
-    if (pHash && (state.retiredPromptHashes.includes(pHash) || (state.promptHash && pHash !== state.promptHash))) {
+    if (
+      pHash &&
+      ((state.promptHash && pHash !== state.promptHash) ||
+        (!state.promptHash && state.retiredPromptHashes.includes(pHash)))
+    ) {
       // Stale PostToolUse from an earlier prompt
       out({});
       return;
@@ -821,7 +875,10 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
     }
     const saved = atomicWriteJson(stateFile, state);
     if (!writeRes.ok && !saved.ok) {
-      process.stderr.write(`Watugonnado failed to persist state fallback: ${saved.error}\n`);
+      const emRes = writeEmergencyAbort(abortFile, abortRecord);
+      process.stderr.write(
+        `Watugonnado failed to persist state fallback: ${saved.error}; emergency=${emRes.ok}\n`
+      );
     }
     out({});
     return;
@@ -852,6 +909,7 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
     state.promptHash = hashPrompt(promptText);
     state.promptSeq += 1;
     state.pendingAbort = null;
+    state.stateCorrupted = false;
     const cleared = clearAbort(abortFile);
     state.clearFailedError = cleared.ok ? "" : cleared.error;
     const saved = atomicWriteJson(stateFile, state);
@@ -872,6 +930,10 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
       out({});
       return;
     }
+    if (incomingTurnId && state.lastObservedTurnId !== incomingTurnId && !state.activeTurnId) {
+      state.lastObservedTurnId = incomingTurnId;
+      atomicWriteJson(stateFile, state);
+    }
     const pending = resolvePendingAbort(abortFile, state, incomingTurnId);
     if (pending) {
       process.stderr.write(pending.reason + "\n");
@@ -882,6 +944,7 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
   }
 
   if (event === "PostToolUseFailure" || event === "PostToolUse") {
+    let turnUpdated = false;
     if (incomingTurnId) {
       if (state.retiredTurnIds.includes(incomingTurnId)) {
         out({});
@@ -893,23 +956,30 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
       }
       if (!state.activeTurnId) {
         state.activeTurnId = incomingTurnId;
+        turnUpdated = true;
       }
-      state.lastObservedTurnId = incomingTurnId;
+      if (state.lastObservedTurnId !== incomingTurnId) {
+        state.lastObservedTurnId = incomingTurnId;
+        turnUpdated = true;
+      }
     }
 
     const toolId = String(payload.tool_use_id || "");
     const toolName = String(payload.tool_name || "");
     if (toolId && state.seenToolIds.includes(toolId)) {
+      if (turnUpdated) atomicWriteJson(stateFile, state);
       out({});
       return;
     }
 
     const failure = extractFailure(payload, event, host);
     if (!failure) {
+      if (turnUpdated) atomicWriteJson(stateFile, state);
       out({});
       return;
     }
     if (typeof failure === "object" && failure.benignProbe && !state.failFastRequested) {
+      if (turnUpdated) atomicWriteJson(stateFile, state);
       out({});
       return;
     }
@@ -931,6 +1001,9 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
       state.pendingAbort = abortRecord;
     }
     const saved = atomicWriteJson(stateFile, state);
+    if (!writeRes.ok && !saved.ok) {
+      writeEmergencyAbort(abortFile, abortRecord);
+    }
     if (!writeRes.ok || !saved.ok) {
       process.stderr.write(
         `Watugonnado persistence warning: ${writeRes.error || saved.error}\n`
