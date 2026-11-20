@@ -324,8 +324,12 @@ function withSessionLock(stateFile, fn, onTimeout) {
   let acquired = false;
   while (!acquired) {
     try {
-      const fd = fs.openSync(lockPath, "wx");
-      fs.closeSync(fd);
+      if (fs.existsSync(lockPath)) {
+        const eexist = new Error("EEXIST");
+        eexist.code = "EEXIST";
+        throw eexist;
+      }
+      fs.writeFileSync(lockPath, String(process.pid), { encoding: "utf8", flag: "wx" });
       acquired = true;
     } catch (err) {
       if (!err || err.code !== "EEXIST") {
@@ -360,48 +364,36 @@ function withSessionLock(stateFile, fn, onTimeout) {
   }
 }
 
-function getSeqSidecarFile(stateFile, kind, seq) {
-  if (!stateFile) return null;
-  return `${stateFile}.${kind}.${seq}.txt`;
+function getEntrySidecarFile(stateFile, kind, seq, entry) {
+  if (!stateFile || !entry) return null;
+  const h = hashPrompt(String(entry));
+  return `${stateFile}.${kind}.${seq}.${h}.json`;
 }
 
-function readSidecarSet(filePath) {
-  if (!filePath) return new Set();
+function hasEntryInSeq(stateFile, kind, seq, entry) {
+  const fp = getEntrySidecarFile(stateFile, kind, seq, entry);
+  if (!fp) return false;
   try {
-    const raw = fs.readFileSync(filePath, "utf8");
-    return new Set(raw.split(/\r?\n/).filter(Boolean));
-  } catch {
-    return new Set();
-  }
-}
-
-function appendSidecarEntry(filePath, entry) {
-  if (!filePath || !entry) return;
-  try {
-    const current = readSidecarSet(filePath);
-    if (current.has(entry)) return;
-    fs.appendFileSync(filePath, `${entry}\n`, "utf8");
-  } catch {
-    // Best-effort sidecar append
-  }
-}
-
-function hasEntryInEarlierSeq(stateFile, kind, currentSeq, entry) {
-  if (!stateFile || !entry) return false;
-  const dir = path.dirname(stateFile);
-  const prefix = `${path.basename(stateFile)}.${kind}.`;
-  let entries;
-  try {
-    entries = fs.readdirSync(dir);
+    const raw = fs.readFileSync(fp, "utf8");
+    const parsed = JSON.parse(raw);
+    return Boolean(parsed && parsed.entry === entry);
   } catch {
     return false;
   }
-  for (const name of entries) {
-    if (!name.startsWith(prefix) || !name.endsWith(".txt")) continue;
-    const seqStr = name.slice(prefix.length, -4);
-    const seq = Number(seqStr);
-    if (!Number.isFinite(seq) || seq >= currentSeq) continue;
-    if (readSidecarSet(path.join(dir, name)).has(entry)) {
+}
+
+function recordSidecarEntry(stateFile, kind, seq, entry) {
+  const fp = getEntrySidecarFile(stateFile, kind, seq, entry);
+  if (!fp) return;
+  if (hasEntryInSeq(stateFile, kind, seq, entry)) return;
+  atomicWriteJson(fp, { seq, entry });
+}
+
+function hasEntryInEarlierSeq(stateFile, kind, currentSeq, entry) {
+  if (!stateFile || !entry || currentSeq <= 0) return false;
+  const startSeq = Math.max(0, currentSeq - 512);
+  for (let s = startSeq; s < currentSeq; s += 1) {
+    if (hasEntryInSeq(stateFile, kind, s, entry)) {
       return true;
     }
   }
@@ -892,7 +884,7 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
     }
     const toolKey = getAntigravityToolKey(payload);
     if (toolKey && !state.stateCorrupted) {
-      appendSidecarEntry(getSeqSidecarFile(stateFile, "keys", state.promptSeq), toolKey);
+      recordSidecarEntry(stateFile, "keys", state.promptSeq, toolKey);
     }
     out({ decision: "allow" });
     return 0;
@@ -939,7 +931,7 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
         out({});
         return 0;
       }
-      const inCurrentSeq = readSidecarSet(getSeqSidecarFile(stateFile, "keys", state.promptSeq)).has(dedupKey);
+      const inCurrentSeq = hasEntryInSeq(stateFile, "keys", state.promptSeq, dedupKey);
       if (!inCurrentSeq && hasEntryInEarlierSeq(stateFile, "keys", state.promptSeq, dedupKey)) {
         out({});
         return 0;
@@ -1060,7 +1052,7 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
       return 0;
     }
     if (incomingTurnId && !state.stateCorrupted && !state.activeTurnId) {
-      appendSidecarEntry(getSeqSidecarFile(stateFile, "turns", state.promptSeq), incomingTurnId);
+      recordSidecarEntry(stateFile, "turns", state.promptSeq, incomingTurnId);
     }
     out({});
     return 0;
@@ -1073,7 +1065,7 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
         out({});
         return 0;
       }
-      const inCurrentTurns = readSidecarSet(getSeqSidecarFile(stateFile, "turns", state.promptSeq)).has(incomingTurnId);
+      const inCurrentTurns = hasEntryInSeq(stateFile, "turns", state.promptSeq, incomingTurnId);
       if (!inCurrentTurns && hasEntryInEarlierSeq(stateFile, "turns", state.promptSeq, incomingTurnId)) {
         out({});
         return 0;
