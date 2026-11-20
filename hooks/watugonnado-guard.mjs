@@ -282,10 +282,11 @@ function defaultState() {
     retiredTurnIds: [],
     promptSeq: 0,
     pendingAbort: null,
+    activeAbort: null,
     clearFailedError: "",
     stateCorrupted: false,
-    _lockTs: 0,
-    _clearLockTs: 0,
+    _gen: 0,
+    _clearGen: 0,
   };
 }
 
@@ -308,17 +309,20 @@ function parseStateSnapshot(raw) {
     retiredTurnIds: Array.isArray(parsed.retiredTurnIds) ? parsed.retiredTurnIds : [],
     promptSeq: Number(parsed.promptSeq) || 0,
     pendingAbort: parsed.pendingAbort && typeof parsed.pendingAbort === "object" ? parsed.pendingAbort : null,
+    activeAbort: parsed.activeAbort && typeof parsed.activeAbort === "object" ? parsed.activeAbort : null,
     clearFailedError: typeof parsed.clearFailedError === "string" ? parsed.clearFailedError : "",
     stateCorrupted: Boolean(parsed.stateCorrupted),
-    _lockTs: Number(parsed._lockTs) || 0,
-    _clearLockTs: Number(parsed._clearLockTs) || 0,
+    _gen: Number(parsed._gen) || 0,
+    _clearGen: Number(parsed._clearGen) || 0,
   };
 }
 
 function isNewerState(a, b) {
   if (!b) return true;
-  if (a._lockTs !== b._lockTs) return a._lockTs > b._lockTs;
-  return a.promptSeq > b.promptSeq;
+  const aGen = Number(a._gen) || 0;
+  const bGen = Number(b._gen) || 0;
+  if (aGen !== bGen) return aGen > bGen;
+  return (Number(a.promptSeq) || 0) > (Number(b.promptSeq) || 0);
 }
 
 function loadState(filePath) {
@@ -401,6 +405,59 @@ function ownsSessionLock(stateFile, lockMeta) {
   }
 }
 
+function getGenFile(stateFile) {
+  return stateFile ? `${stateFile}.gen` : null;
+}
+
+function readGenData(stateFile) {
+  const gp = getGenFile(stateFile);
+  if (!gp) return { gen: 0, promptSeq: 0, lockToken: "" };
+  try {
+    const parsed = JSON.parse(fs.readFileSync(gp, "utf8").replace(/^\uFEFF/, ""));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return {
+        gen: Number(parsed.gen) || 0,
+        promptSeq: Number(parsed.promptSeq) || 0,
+        lockToken: typeof parsed.lockToken === "string" ? parsed.lockToken : "",
+      };
+    }
+  } catch {
+    // Missing or unreadable generation file
+  }
+  return { gen: 0, promptSeq: 0, lockToken: "" };
+}
+
+function claimGeneration(stateFile, state, lockMeta, advancePromptSeq = false) {
+  if (!ownsSessionLock(stateFile, lockMeta)) {
+    return { ok: false, error: "Lock ownership lost before generation claim", lostLock: true };
+  }
+  const gp = getGenFile(stateFile);
+  if (!gp) {
+    return { ok: false, error: "Generation file path unavailable", lostLock: false };
+  }
+  const genData = readGenData(stateFile);
+  const latest = loadState(stateFile);
+  const baseGen = Math.max(genData.gen, Number(state._gen) || 0, Number(latest._gen) || 0);
+  const nextGen = baseGen + 1;
+  let nextSeq = Number(state.promptSeq) || 0;
+  if (advancePromptSeq) {
+    nextSeq = Math.max(nextSeq, genData.promptSeq, Number(latest.promptSeq) || 0) + 1;
+    state.promptSeq = nextSeq;
+  } else {
+    nextSeq = Math.max(nextSeq, Number(latest.promptSeq) || 0);
+  }
+  const lockToken = typeof lockMeta === "string" ? lockMeta : lockMeta?.lockToken || "";
+  const wr = atomicWriteJson(gp, { gen: nextGen, promptSeq: nextSeq, lockToken });
+  if (!wr.ok) {
+    return { ok: false, error: wr.error, lostLock: false };
+  }
+  state._gen = nextGen;
+  if (lockMeta && typeof lockMeta === "object") {
+    lockMeta.gen = nextGen;
+  }
+  return { ok: true, error: null, gen: nextGen, promptSeq: nextSeq };
+}
+
 function pruneOldStateSnapshots(stateFile, keepName) {
   const dir = path.dirname(stateFile);
   const snapPrefix = `${path.basename(stateFile)}.snap.`;
@@ -409,16 +466,16 @@ function pruneOldStateSnapshots(stateFile, keepName) {
       .readdirSync(dir)
       .filter((n) => n.startsWith(snapPrefix) && n.endsWith(".json") && n !== keepName);
     if (snaps.length <= 2) return;
-    const withTs = snaps.map((n) => {
+    const ranked = snaps.map((n) => {
       try {
         const s = parseStateSnapshot(fs.readFileSync(path.join(dir, n), "utf8"));
-        return { n, ts: s?._lockTs || 0, seq: s?.promptSeq || 0 };
+        return { n, gen: s?._gen || 0, seq: s?.promptSeq || 0 };
       } catch {
-        return { n, ts: 0, seq: 0 };
+        return { n, gen: 0, seq: 0 };
       }
     });
-    withTs.sort((a, b) => (b.ts !== a.ts ? b.ts - a.ts : b.seq - a.seq));
-    for (const old of withTs.slice(2)) {
+    ranked.sort((a, b) => (b.gen !== a.gen ? b.gen - a.gen : b.seq - a.seq));
+    for (const old of ranked.slice(2)) {
       try {
         fs.unlinkSync(path.join(dir, old.n));
       } catch {
@@ -434,31 +491,62 @@ function saveSessionState(stateFile, state, lockMeta) {
   if (!ownsSessionLock(stateFile, lockMeta)) {
     return { ok: false, error: "Lock ownership lost before state write", lostLock: true };
   }
+  const hasLockGen = typeof lockMeta === "object" && lockMeta && Number(lockMeta.gen) > 0;
+  if (!hasLockGen) {
+    const claimed = claimGeneration(stateFile, state, lockMeta, false);
+    if (!claimed.ok) return claimed;
+  }
+  const myGen = Math.max(
+    Number(state._gen) || 0,
+    typeof lockMeta === "object" && lockMeta ? Number(lockMeta.gen) || 0 : 0
+  );
+  const genData = readGenData(stateFile);
   const latest = loadState(stateFile);
-  const lockTs = typeof lockMeta === "object" && lockMeta ? Number(lockMeta.lockTs) || 0 : 0;
-  const lockToken = typeof lockMeta === "string" ? lockMeta : lockMeta?.lockToken || "";
-  if (!latest.stateCorrupted && (latest._lockTs > lockTs || latest.promptSeq > state.promptSeq)) {
+  if (
+    genData.gen > myGen ||
+    (!latest.stateCorrupted && (latest._gen > myGen || latest.promptSeq > state.promptSeq))
+  ) {
     return { ok: false, error: "Stale state snapshot cannot overwrite newer state", lostLock: true };
   }
-  state._lockTs = Math.max(Number(state._lockTs) || 0, lockTs);
-  let snapRes = { ok: true, error: null };
+  state._gen = myGen;
+  const lockToken = typeof lockMeta === "string" ? lockMeta : lockMeta?.lockToken || "";
   if (lockToken) {
-    const snapName = `${path.basename(stateFile)}.snap.${lockToken}.json`;
-    snapRes = atomicWriteJson(path.join(path.dirname(stateFile), snapName), state);
-    if (snapRes.ok) {
-      pruneOldStateSnapshots(stateFile, snapName);
+    const snapName = `${path.basename(stateFile)}.snap.${myGen}.${lockToken}.json`;
+    const snapRes = atomicWriteJson(path.join(path.dirname(stateFile), snapName), state);
+    if (!snapRes.ok) {
+      return { ok: false, error: snapRes.error || "Snapshot write failed", lostLock: false };
     }
+    pruneOldStateSnapshots(stateFile, snapName);
   }
-  const primaryRes = atomicWriteJson(stateFile, state);
-  return primaryRes.ok ? primaryRes : snapRes.ok ? snapRes : primaryRes;
+  const afterSnapGen = readGenData(stateFile);
+  if (!ownsSessionLock(stateFile, lockMeta) || afterSnapGen.gen > myGen) {
+    return { ok: false, error: "Lock ownership lost after snapshot write", lostLock: true };
+  }
+  return atomicWriteJson(stateFile, state);
 }
 
 function writeFencedAbort(stateFile, abortFile, abortRecord, lockMeta) {
   if (!ownsSessionLock(stateFile, lockMeta)) {
     return { ok: false, error: "Lock ownership lost before abort write", lostLock: true };
   }
-  const lockTs = typeof lockMeta === "object" && lockMeta ? Number(lockMeta.lockTs) || 0 : 0;
-  abortRecord._lockTs = lockTs;
+  const myGen = (typeof lockMeta === "object" && lockMeta && Number(lockMeta.gen)) || Number(abortRecord._gen) || 0;
+  if (myGen > 0) {
+    const genData = readGenData(stateFile);
+    if (genData.gen > myGen) {
+      return { ok: false, error: "Stale generation cannot write abort marker", lostLock: true };
+    }
+    try {
+      if (fs.existsSync(abortFile)) {
+        const existing = JSON.parse(fs.readFileSync(abortFile, "utf8").replace(/^\uFEFF/, ""));
+        if (existing && typeof existing._gen === "number" && existing._gen > myGen) {
+          return { ok: false, error: "Newer abort marker already exists", lostLock: true };
+        }
+      }
+    } catch {
+      // Overwrite unreadable abort marker
+    }
+    abortRecord._gen = myGen;
+  }
   return atomicWriteJson(abortFile, abortRecord);
 }
 
@@ -1001,12 +1089,33 @@ function readAbort(abortFile, lang = "ko") {
   }
 }
 
-function clearAbort(abortFile) {
+function clearAbort(abortFile, lockMeta = null) {
   if (!abortFile) return { ok: false, error: "Abort file path unavailable" };
+  const stateFile = abortFile.replace(/\.abort\.json$/, ".json");
+  if (lockMeta && !ownsSessionLock(stateFile, lockMeta)) {
+    return { ok: false, lostLock: true, error: "Lock ownership lost before abort clear" };
+  }
+  const myGen = typeof lockMeta === "object" && lockMeta ? Number(lockMeta.gen) || 0 : 0;
+  if (myGen > 0) {
+    const genData = readGenData(stateFile);
+    if (genData.gen > myGen) {
+      return { ok: false, lostLock: true, error: "Stale generation skipped abort clear" };
+    }
+  }
   let firstErr = null;
-  for (const target of [abortFile, getEmergencyAbortFile(abortFile.replace(/\.abort\.json$/, ".json"))]) {
+  for (const target of [abortFile, getEmergencyAbortFile(stateFile)]) {
     if (!target) continue;
     try {
+      if (myGen > 0 && fs.existsSync(target)) {
+        try {
+          const existing = JSON.parse(fs.readFileSync(target, "utf8").replace(/^\uFEFF/, ""));
+          if (existing && typeof existing._gen === "number" && existing._gen > myGen) {
+            continue;
+          }
+        } catch {
+          // Clear corrupted marker for the new prompt
+        }
+      }
       fs.unlinkSync(target);
     } catch (err) {
       if (!err || err.code !== "ENOENT") {
@@ -1023,15 +1132,19 @@ function out(obj) {
 
 function isAbortStaleByClear(abortObj, state) {
   if (!abortObj || abortObj.corrupted) return false;
-  if (
-    state._clearLockTs &&
-    typeof abortObj._lockTs === "number" &&
-    abortObj._lockTs > 0 &&
-    abortObj._lockTs < state._clearLockTs
-  ) {
+  const clearGen = Number(state._clearGen) || 0;
+  const abortGen = Number(abortObj._gen) || 0;
+  if (clearGen > 0 && abortGen > 0 && abortGen < clearGen) {
     return true;
   }
   return false;
+}
+
+function matchesStatePromptAndTurn(abortObj, state, incomingTurnId) {
+  if (!abortObj || typeof abortObj.reason !== "string") return false;
+  if (abortObj.promptSeq !== state.promptSeq) return false;
+  if (abortObj.turnId && incomingTurnId && abortObj.turnId !== incomingTurnId) return false;
+  return true;
 }
 
 function resolvePendingAbort(abortFile, state, incomingTurnId = "") {
@@ -1041,28 +1154,26 @@ function resolvePendingAbort(abortFile, state, incomingTurnId = "") {
       reason: buildAbortReason("state", `Failed to clear previous abort: ${state.clearFailedError}`, state.lang),
     };
   }
+  if (!state.stateCorrupted) {
+    const active = state.activeAbort;
+    if (active && !isAbortStaleByClear(active, state) && matchesStatePromptAndTurn(active, state, incomingTurnId)) {
+      return active;
+    }
+  }
   const emFile = abortFile ? getEmergencyAbortFile(abortFile.replace(/\.abort\.json$/, ".json")) : null;
   if (emFile && fs.existsSync(emFile)) {
     const fromEm = readAbort(emFile, state.lang);
     if (
       fromEm &&
       !isAbortStaleByClear(fromEm, state) &&
-      (fromEm.corrupted ||
-        state.stateCorrupted ||
-        (fromEm.promptSeq === state.promptSeq &&
-          (!fromEm.turnId || !incomingTurnId || fromEm.turnId === incomingTurnId)))
+      (fromEm.corrupted || state.stateCorrupted || matchesStatePromptAndTurn(fromEm, state, incomingTurnId))
     ) {
       return fromEm;
     }
   }
   const fromFile = readAbort(abortFile, state.lang);
   if (fromFile && !isAbortStaleByClear(fromFile, state)) {
-    if (
-      fromFile.corrupted ||
-      state.stateCorrupted ||
-      (fromFile.promptSeq === state.promptSeq &&
-        (!fromFile.turnId || !incomingTurnId || fromFile.turnId === incomingTurnId))
-    ) {
+    if (fromFile.corrupted || state.stateCorrupted || matchesStatePromptAndTurn(fromFile, state, incomingTurnId)) {
       return fromFile;
     }
   }
@@ -1073,12 +1184,7 @@ function resolvePendingAbort(abortFile, state, incomingTurnId = "") {
     };
   }
   const fromState = state.pendingAbort;
-  if (
-    fromState &&
-    typeof fromState.reason === "string" &&
-    fromState.promptSeq === state.promptSeq &&
-    (!fromState.turnId || !incomingTurnId || fromState.turnId === incomingTurnId)
-  ) {
+  if (fromState && !isAbortStaleByClear(fromState, state) && matchesStatePromptAndTurn(fromState, state, incomingTurnId)) {
     return fromState;
   }
   return null;
@@ -1123,19 +1229,60 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError,
       state.failFastRequested = detectFailFastRequested(userText);
       state.lang = detectLang(userText, state.lang);
       state.promptHash = pHash;
-      state.promptSeq += 1;
       state.pendingAbort = null;
+      state.activeAbort = null;
       state.stateCorrupted = false;
-      if (!ownsSessionLock(stateFile, lockToken)) {
+      const claimed = claimGeneration(stateFile, state, lockToken, true);
+      if (!claimed.ok) {
+        if (claimed.lostLock) {
+          out({
+            injectSteps: [
+              {
+                errorMessage: {
+                  userMessage: buildAbortReason("lock", `${claimed.error} (${stateFile}.lock)`, state.lang),
+                },
+              },
+            ],
+            terminationBehavior: "terminate",
+          });
+          return 0;
+        }
+        process.stderr.write(`Watugonnado failed to claim generation: ${claimed.error}\n`);
         out({});
         return 0;
       }
-      const cleared = clearAbort(abortFile);
+      const cleared = clearAbort(abortFile, lockToken);
+      if (cleared.lostLock) {
+        out({
+          injectSteps: [
+            {
+              errorMessage: {
+                userMessage: buildAbortReason("lock", `${cleared.error} (${stateFile}.lock)`, state.lang),
+              },
+            },
+          ],
+          terminationBehavior: "terminate",
+        });
+        return 0;
+      }
       state.clearFailedError = cleared.ok ? "" : cleared.error;
-      state._clearLockTs = lockToken?.lockTs || Date.now();
-      saveSessionState(stateFile, state, lockToken);
+      state._clearGen = state._gen;
+      const saved = saveSessionState(stateFile, state, lockToken);
       if (!cleared.ok) {
         process.stderr.write(`Watugonnado failed to clear abort marker: ${cleared.error}\n`);
+      }
+      if (!saved.ok && saved.lostLock) {
+        out({
+          injectSteps: [
+            {
+              errorMessage: {
+                userMessage: buildAbortReason("lock", `${saved.error} (${stateFile}.lock)`, state.lang),
+              },
+            },
+          ],
+          terminationBehavior: "terminate",
+        });
+        return 0;
       }
       out({});
       return 0;
@@ -1184,15 +1331,20 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError,
       state.failFastRequested = detectFailFastRequested(userText);
       state.lang = detectLang(userText, state.lang);
       state.promptHash = pHash;
-      state.promptSeq += 1;
       state.pendingAbort = null;
-      if (!ownsSessionLock(stateFile, lockToken)) {
+      state.activeAbort = null;
+      const claimed = claimGeneration(stateFile, state, lockToken, true);
+      if (!claimed.ok) {
         out({});
         return 0;
       }
-      const cleared = clearAbort(abortFile);
+      const cleared = clearAbort(abortFile, lockToken);
+      if (cleared.lostLock) {
+        out({});
+        return 0;
+      }
       state.clearFailedError = cleared.ok ? "" : cleared.error;
-      state._clearLockTs = lockToken?.lockTs || Date.now();
+      state._clearGen = state._gen;
       saveSessionState(stateFile, state, lockToken);
       out({});
       return 0;
@@ -1259,25 +1411,32 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError,
     }
     state.consecutiveFailures += 1;
     const errMsg = typeof failure === "string" ? failure : failure.message;
+    const claimed = claimGeneration(stateFile, state, lockToken, false);
+    if (claimed.lostLock) {
+      process.stderr.write(`Watugonnado lost lock ownership before state write (${stateFile}.lock)\n`);
+      return 1;
+    }
     const abortRecord = {
       reason: buildAbortReason(toolName, errMsg, state.lang),
       ts: Date.now(),
       promptHash: state.promptHash,
       promptSeq: state.promptSeq,
+      _gen: claimed.ok ? state._gen : (Number(state._gen) || 0) + 1,
     };
+    state.activeAbort = abortRecord;
+    state.pendingAbort = abortRecord;
+    const saved = claimed.ok ? saveSessionState(stateFile, state, lockToken) : { ok: false, error: claimed.error };
+    if (saved.lostLock) {
+      process.stderr.write(`Watugonnado lost lock ownership before state write (${stateFile}.lock)\n`);
+      return 1;
+    }
     const writeRes = writeFencedAbort(stateFile, abortFile, abortRecord, lockToken);
     if (writeRes.lostLock) {
       process.stderr.write(`Watugonnado lost lock ownership before abort write (${stateFile}.lock)\n`);
       return 1;
     }
     if (!writeRes.ok) {
-      state.pendingAbort = abortRecord;
       process.stderr.write(`Watugonnado failed to persist abort marker: ${writeRes.error}\n`);
-    }
-    const saved = saveSessionState(stateFile, state, lockToken);
-    if (saved.lostLock) {
-      process.stderr.write(`Watugonnado lost lock ownership before state write (${stateFile}.lock)\n`);
-      return 1;
     }
     if (!writeRes.ok && !saved.ok) {
       const emRes = writeEmergencyAbort(abortFile, abortRecord);
@@ -1316,28 +1475,42 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
     state.failFastRequested = detectFailFastRequested(promptText);
     state.lang = detectLang(promptText, state.lang);
     state.promptHash = hashPrompt(promptText);
-    state.promptSeq += 1;
     state.pendingAbort = null;
+    state.activeAbort = null;
     state.stateCorrupted = false;
-    if (!ownsSessionLock(stateFile, lockToken)) {
-      const reason = buildAbortReason("lock", `Lock ownership lost (${stateFile}.lock); aborting stale submit.`, state.lang);
+    const claimed = claimGeneration(stateFile, state, lockToken, true);
+    if (!claimed.ok) {
+      const reason = buildAbortReason(
+        claimed.lostLock ? "lock" : "state",
+        `${claimed.error} (${stateFile}${claimed.lostLock ? ".lock" : ""})`,
+        state.lang
+      );
+      process.stderr.write(`Watugonnado failed to claim generation: ${claimed.error}\n`);
+      out({ continue: false, stopReason: reason });
+      return 0;
+    }
+    const cleared = clearAbort(abortFile, lockToken);
+    if (cleared.lostLock) {
+      const reason = buildAbortReason("lock", `${cleared.error} (${stateFile}.lock)`, state.lang);
       process.stderr.write(`${reason}\n`);
       out({ continue: false, stopReason: reason });
       return 0;
     }
-    const cleared = clearAbort(abortFile);
     state.clearFailedError = cleared.ok ? "" : cleared.error;
-    state._clearLockTs = lockToken?.lockTs || Date.now();
+    state._clearGen = state._gen;
     const saved = saveSessionState(stateFile, state, lockToken);
     if (!cleared.ok) {
       process.stderr.write(`Watugonnado failed to clear abort marker: ${cleared.error}\n`);
     }
     if (!saved.ok) {
       process.stderr.write(`Watugonnado failed to save state: ${saved.error}\n`);
-      if (saved.lostLock) {
-        out({ continue: false, stopReason: buildAbortReason("lock", `${saved.error} (${stateFile}.lock)`, state.lang) });
-        return 0;
-      }
+      const reason = buildAbortReason(
+        saved.lostLock ? "lock" : "state",
+        `${saved.error} (${stateFile}${saved.lostLock ? ".lock" : ""})`,
+        state.lang
+      );
+      out({ continue: false, stopReason: reason });
+      return 0;
     }
     out({});
     return 0;
@@ -1422,27 +1595,32 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
     state.consecutiveFailures += 1;
     const errMsg = typeof failure === "string" ? failure : failure.message;
     const reason = buildAbortReason(toolName, errMsg, state.lang);
+    const claimed = claimGeneration(stateFile, state, lockToken, false);
+    if (claimed.lostLock) {
+      out({ continue: false, stopReason: reason });
+      return 0;
+    }
     const abortRecord = {
       reason,
       ts: Date.now(),
       promptSeq: state.promptSeq,
       turnId: incomingTurnId || state.activeTurnId || "",
+      _gen: claimed.ok ? state._gen : (Number(state._gen) || 0) + 1,
     };
-    const writeRes = writeFencedAbort(stateFile, abortFile, abortRecord, lockToken);
-    if (writeRes.lostLock) {
+    state.activeAbort = abortRecord;
+    state.pendingAbort = abortRecord;
+    const saved = claimed.ok ? saveSessionState(stateFile, state, lockToken) : { ok: false, error: claimed.error };
+    if (saved.lostLock) {
       out({ continue: false, stopReason: reason });
       return 0;
     }
-    if (!writeRes.ok) {
-      state.pendingAbort = abortRecord;
-    }
-    const saved = saveSessionState(stateFile, state, lockToken);
-    if (!writeRes.ok && !saved.ok && !saved.lostLock) {
+    const writeRes = writeFencedAbort(stateFile, abortFile, abortRecord, lockToken);
+    if (!writeRes.ok && !saved.ok && !writeRes.lostLock) {
       writeEmergencyAbort(abortFile, abortRecord);
     }
-    if (!writeRes.ok || !saved.ok) {
+    if ((!writeRes.ok && !writeRes.lostLock) || !saved.ok) {
       process.stderr.write(
-        `Watugonnado persistence warning: ${writeRes.error || saved.error}\n`
+        `Watugonnado persistence warning: ${(!saved.ok && saved.error) || writeRes.error}\n`
       );
     }
     out({
