@@ -351,8 +351,37 @@ function isLiveLock(lockPath, st) {
   return Date.now() - st.mtimeMs <= LOCK_STALE_MS;
 }
 
+function ownsSessionLock(stateFile, lockToken) {
+  if (!stateFile || !lockToken) return true;
+  const lockPath = `${stateFile}.lock`;
+  try {
+    const current = JSON.parse(fs.readFileSync(lockPath, "utf8"));
+    return Boolean(current && current.token === lockToken);
+  } catch {
+    return false;
+  }
+}
+
+function saveSessionState(stateFile, state, lockToken) {
+  if (!ownsSessionLock(stateFile, lockToken)) {
+    return { ok: false, error: "Lock ownership lost before state write", lostLock: true };
+  }
+  const latest = loadState(stateFile);
+  if (!latest.stateCorrupted && latest.promptSeq > state.promptSeq) {
+    return { ok: false, error: "Stale promptSeq cannot overwrite newer state", lostLock: true };
+  }
+  return atomicWriteJson(stateFile, state);
+}
+
+function writeFencedAbort(stateFile, abortFile, abortRecord, lockToken) {
+  if (!ownsSessionLock(stateFile, lockToken)) {
+    return { ok: false, error: "Lock ownership lost before abort write", lostLock: true };
+  }
+  return atomicWriteJson(abortFile, abortRecord);
+}
+
 function withSessionLock(stateFile, fn, onLockError) {
-  if (!stateFile) return fn("State file path unavailable");
+  if (!stateFile) return fn("State file path unavailable", "");
   const lockPath = `${stateFile}.lock`;
   const lockToken = `${process.pid}:${crypto.randomBytes(6).toString("hex")}`;
   const deadline = Date.now() + LOCK_WAIT_MS;
@@ -373,7 +402,7 @@ function withSessionLock(stateFile, fn, onLockError) {
     } catch (err) {
       if (!err || err.code !== "EEXIST") {
         const errMsg = String(err?.code || err?.message || "Lock creation failed");
-        return onLockError ? onLockError(errMsg, false) : fn(errMsg);
+        return onLockError ? onLockError(errMsg, false) : fn(errMsg, "");
       }
       if (!ACTIVE_IN_PROCESS_LOCKS.has(lockPath)) {
         try {
@@ -393,7 +422,7 @@ function withSessionLock(stateFile, fn, onLockError) {
     }
   }
   try {
-    return fn(null);
+    return fn(null, lockToken);
   } finally {
     if (acquired) {
       ACTIVE_IN_PROCESS_LOCKS.delete(lockPath);
@@ -969,7 +998,7 @@ function getAntigravityToolKey(payload) {
   return toolId || (typeof payload.stepIdx === "number" ? `step:${payload.stepIdx}:${toolName}` : "");
 }
 
-function handleAntigravity(event, payload, stateFile, abortFile, state, ioError) {
+function handleAntigravity(event, payload, stateFile, abortFile, state, ioError, lockToken = "") {
   if (ioError && (event === "PreToolUse" || event === "PreInvocation")) {
     const msg = buildAbortReason("state", `Persistence unavailable: ${ioError}`, state.lang);
     if (event === "PreToolUse") {
@@ -999,9 +1028,13 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
       state.promptSeq += 1;
       state.pendingAbort = null;
       state.stateCorrupted = false;
+      if (!ownsSessionLock(stateFile, lockToken)) {
+        out({});
+        return 0;
+      }
       const cleared = clearAbort(abortFile);
       state.clearFailedError = cleared.ok ? "" : cleared.error;
-      atomicWriteJson(stateFile, state);
+      saveSessionState(stateFile, state, lockToken);
       if (!cleared.ok) {
         process.stderr.write(`Watugonnado failed to clear abort marker: ${cleared.error}\n`);
       }
@@ -1054,9 +1087,13 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
       state.promptHash = pHash;
       state.promptSeq += 1;
       state.pendingAbort = null;
+      if (!ownsSessionLock(stateFile, lockToken)) {
+        out({});
+        return 0;
+      }
       const cleared = clearAbort(abortFile);
       state.clearFailedError = cleared.ok ? "" : cleared.error;
-      atomicWriteJson(stateFile, state);
+      saveSessionState(stateFile, state, lockToken);
       out({});
       return 0;
     }
@@ -1128,12 +1165,20 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
       promptHash: state.promptHash,
       promptSeq: state.promptSeq,
     };
-    const writeRes = atomicWriteJson(abortFile, abortRecord);
+    const writeRes = writeFencedAbort(stateFile, abortFile, abortRecord, lockToken);
+    if (writeRes.lostLock) {
+      out({});
+      return 0;
+    }
     if (!writeRes.ok) {
       state.pendingAbort = abortRecord;
       process.stderr.write(`Watugonnado failed to persist abort marker: ${writeRes.error}\n`);
     }
-    const saved = atomicWriteJson(stateFile, state);
+    const saved = saveSessionState(stateFile, state, lockToken);
+    if (saved.lostLock) {
+      out({});
+      return 0;
+    }
     if (!writeRes.ok && !saved.ok) {
       const emRes = writeEmergencyAbort(abortFile, abortRecord);
       process.stderr.write(
@@ -1151,7 +1196,7 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
   return 0;
 }
 
-function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, ioError) {
+function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, ioError, lockToken = "") {
   if (ioError && (event === "PreToolUse" || event === "UserPromptSubmit")) {
     process.stderr.write(`Watugonnado persistence failure: ${ioError}\n`);
     if (event === "PreToolUse") return 2;
@@ -1174,14 +1219,24 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
     state.promptSeq += 1;
     state.pendingAbort = null;
     state.stateCorrupted = false;
+    if (!ownsSessionLock(stateFile, lockToken)) {
+      const reason = buildAbortReason("lock", `Lock ownership lost (${stateFile}.lock); aborting stale submit.`, state.lang);
+      process.stderr.write(`${reason}\n`);
+      out({ continue: false, stopReason: reason });
+      return 0;
+    }
     const cleared = clearAbort(abortFile);
     state.clearFailedError = cleared.ok ? "" : cleared.error;
-    const saved = atomicWriteJson(stateFile, state);
+    const saved = saveSessionState(stateFile, state, lockToken);
     if (!cleared.ok) {
       process.stderr.write(`Watugonnado failed to clear abort marker: ${cleared.error}\n`);
     }
     if (!saved.ok) {
       process.stderr.write(`Watugonnado failed to save state: ${saved.error}\n`);
+      if (saved.lostLock) {
+        out({ continue: false, stopReason: buildAbortReason("lock", `${saved.error} (${stateFile}.lock)`, state.lang) });
+        return 0;
+      }
     }
     out({});
     return 0;
@@ -1243,19 +1298,19 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
     const toolId = String(payload.tool_use_id || "");
     const toolName = String(payload.tool_name || "");
     if (toolId && state.seenToolIds.includes(toolId)) {
-      if (turnUpdated) atomicWriteJson(stateFile, state);
+      if (turnUpdated) saveSessionState(stateFile, state, lockToken);
       out({});
       return 0;
     }
 
     const failure = extractFailure(payload, event, host);
     if (!failure) {
-      if (turnUpdated) atomicWriteJson(stateFile, state);
+      if (turnUpdated) saveSessionState(stateFile, state, lockToken);
       out({});
       return 0;
     }
     if (typeof failure === "object" && failure.benignProbe && !state.failFastRequested) {
-      if (turnUpdated) atomicWriteJson(stateFile, state);
+      if (turnUpdated) saveSessionState(stateFile, state, lockToken);
       out({});
       return 0;
     }
@@ -1272,12 +1327,16 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
       promptSeq: state.promptSeq,
       turnId: incomingTurnId || state.activeTurnId || "",
     };
-    const writeRes = atomicWriteJson(abortFile, abortRecord);
+    const writeRes = writeFencedAbort(stateFile, abortFile, abortRecord, lockToken);
+    if (writeRes.lostLock) {
+      out({ continue: false, stopReason: reason });
+      return 0;
+    }
     if (!writeRes.ok) {
       state.pendingAbort = abortRecord;
     }
-    const saved = atomicWriteJson(stateFile, state);
-    if (!writeRes.ok && !saved.ok) {
+    const saved = saveSessionState(stateFile, state, lockToken);
+    if (!writeRes.ok && !saved.ok && !saved.lostLock) {
       writeEmergencyAbort(abortFile, abortRecord);
     }
     if (!writeRes.ok || !saved.ok) {
@@ -1332,13 +1391,13 @@ function main() {
 
   const exitCode = withSessionLock(
     stateFile,
-    (lockIoErr) => {
+    (lockIoErr, lockToken) => {
       const effectiveIoErr = ioError || lockIoErr;
       const state = loadState(stateFile);
       if (host === "antigravity") {
-        return handleAntigravity(event, payload, stateFile, abortFile, state, effectiveIoErr);
+        return handleAntigravity(event, payload, stateFile, abortFile, state, effectiveIoErr, lockToken);
       }
-      return handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, effectiveIoErr);
+      return handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, effectiveIoErr, lockToken);
     },
     (lockErrMsg, isTimeout) => {
       const promptHint = String(payload.lastUserInput || payload.prompt || payload.user_prompt || "");
