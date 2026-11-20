@@ -284,39 +284,77 @@ function defaultState() {
     pendingAbort: null,
     clearFailedError: "",
     stateCorrupted: false,
+    _lockTs: 0,
+    _clearLockTs: 0,
   };
+}
+
+function parseStateSnapshot(raw) {
+  const parsed = JSON.parse(String(raw).replace(/^\uFEFF/, ""));
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return null;
+  }
+  return {
+    failFastRequested: Boolean(parsed.failFastRequested),
+    consecutiveFailures: Number(parsed.consecutiveFailures) || 0,
+    seenToolIds: Array.isArray(parsed.seenToolIds) ? parsed.seenToolIds : [],
+    activePromptToolKeys: Array.isArray(parsed.activePromptToolKeys) ? parsed.activePromptToolKeys : [],
+    retiredToolKeys: Array.isArray(parsed.retiredToolKeys) ? parsed.retiredToolKeys : [],
+    lang: parsed.lang === "en" ? "en" : "ko",
+    promptHash: typeof parsed.promptHash === "string" ? parsed.promptHash : "",
+    retiredPromptHashes: Array.isArray(parsed.retiredPromptHashes) ? parsed.retiredPromptHashes : [],
+    activeTurnId: typeof parsed.activeTurnId === "string" ? parsed.activeTurnId : "",
+    lastObservedTurnId: typeof parsed.lastObservedTurnId === "string" ? parsed.lastObservedTurnId : "",
+    retiredTurnIds: Array.isArray(parsed.retiredTurnIds) ? parsed.retiredTurnIds : [],
+    promptSeq: Number(parsed.promptSeq) || 0,
+    pendingAbort: parsed.pendingAbort && typeof parsed.pendingAbort === "object" ? parsed.pendingAbort : null,
+    clearFailedError: typeof parsed.clearFailedError === "string" ? parsed.clearFailedError : "",
+    stateCorrupted: Boolean(parsed.stateCorrupted),
+    _lockTs: Number(parsed._lockTs) || 0,
+    _clearLockTs: Number(parsed._clearLockTs) || 0,
+  };
+}
+
+function isNewerState(a, b) {
+  if (!b) return true;
+  if (a._lockTs !== b._lockTs) return a._lockTs > b._lockTs;
+  return a.promptSeq > b.promptSeq;
 }
 
 function loadState(filePath) {
   if (!filePath) return { ...defaultState(), stateCorrupted: true };
+  let primaryState = null;
+  let primaryCorrupted = false;
   try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, ""));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return { ...defaultState(), stateCorrupted: true };
-    }
-    return {
-      failFastRequested: Boolean(parsed.failFastRequested),
-      consecutiveFailures: Number(parsed.consecutiveFailures) || 0,
-      seenToolIds: Array.isArray(parsed.seenToolIds) ? parsed.seenToolIds : [],
-      activePromptToolKeys: Array.isArray(parsed.activePromptToolKeys) ? parsed.activePromptToolKeys : [],
-      retiredToolKeys: Array.isArray(parsed.retiredToolKeys) ? parsed.retiredToolKeys : [],
-      lang: parsed.lang === "en" ? "en" : "ko",
-      promptHash: typeof parsed.promptHash === "string" ? parsed.promptHash : "",
-      retiredPromptHashes: Array.isArray(parsed.retiredPromptHashes) ? parsed.retiredPromptHashes : [],
-      activeTurnId: typeof parsed.activeTurnId === "string" ? parsed.activeTurnId : "",
-      lastObservedTurnId: typeof parsed.lastObservedTurnId === "string" ? parsed.lastObservedTurnId : "",
-      retiredTurnIds: Array.isArray(parsed.retiredTurnIds) ? parsed.retiredTurnIds : [],
-      promptSeq: Number(parsed.promptSeq) || 0,
-      pendingAbort: parsed.pendingAbort && typeof parsed.pendingAbort === "object" ? parsed.pendingAbort : null,
-      clearFailedError: typeof parsed.clearFailedError === "string" ? parsed.clearFailedError : "",
-      stateCorrupted: Boolean(parsed.stateCorrupted),
-    };
+    primaryState = parseStateSnapshot(fs.readFileSync(filePath, "utf8"));
+    if (!primaryState) primaryCorrupted = true;
   } catch (err) {
-    if (err && err.code === "ENOENT") {
-      return defaultState();
+    if (!err || err.code !== "ENOENT") {
+      primaryCorrupted = true;
     }
+  }
+  if (primaryCorrupted) {
     return { ...defaultState(), stateCorrupted: true };
   }
+  let best = primaryState;
+  const dir = path.dirname(filePath);
+  const snapPrefix = `${path.basename(filePath)}.snap.`;
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      if (!name.startsWith(snapPrefix) || !name.endsWith(".json")) continue;
+      try {
+        const snap = parseStateSnapshot(fs.readFileSync(path.join(dir, name), "utf8"));
+        if (snap && !snap.stateCorrupted && isNewerState(snap, best)) {
+          best = snap;
+        }
+      } catch {
+        // Ignore unreadable/partial snapshot
+      }
+    }
+  } catch {
+    // Minimal FS mocks without readdirSync fall back to primaryState
+  }
+  return best || defaultState();
 }
 
 function sleepMs(ms) {
@@ -351,7 +389,8 @@ function isLiveLock(lockPath, st) {
   return Date.now() - st.mtimeMs <= LOCK_STALE_MS;
 }
 
-function ownsSessionLock(stateFile, lockToken) {
+function ownsSessionLock(stateFile, lockMeta) {
+  const lockToken = typeof lockMeta === "string" ? lockMeta : lockMeta?.lockToken || "";
   if (!stateFile || !lockToken) return true;
   const lockPath = `${stateFile}.lock`;
   try {
@@ -362,30 +401,74 @@ function ownsSessionLock(stateFile, lockToken) {
   }
 }
 
-function saveSessionState(stateFile, state, lockToken) {
-  if (!ownsSessionLock(stateFile, lockToken)) {
+function pruneOldStateSnapshots(stateFile, keepName) {
+  const dir = path.dirname(stateFile);
+  const snapPrefix = `${path.basename(stateFile)}.snap.`;
+  try {
+    const snaps = fs
+      .readdirSync(dir)
+      .filter((n) => n.startsWith(snapPrefix) && n.endsWith(".json") && n !== keepName);
+    if (snaps.length <= 2) return;
+    const withTs = snaps.map((n) => {
+      try {
+        const s = parseStateSnapshot(fs.readFileSync(path.join(dir, n), "utf8"));
+        return { n, ts: s?._lockTs || 0, seq: s?.promptSeq || 0 };
+      } catch {
+        return { n, ts: 0, seq: 0 };
+      }
+    });
+    withTs.sort((a, b) => (b.ts !== a.ts ? b.ts - a.ts : b.seq - a.seq));
+    for (const old of withTs.slice(2)) {
+      try {
+        fs.unlinkSync(path.join(dir, old.n));
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+  } catch {
+    // Ignore if readdirSync unavailable
+  }
+}
+
+function saveSessionState(stateFile, state, lockMeta) {
+  if (!ownsSessionLock(stateFile, lockMeta)) {
     return { ok: false, error: "Lock ownership lost before state write", lostLock: true };
   }
   const latest = loadState(stateFile);
-  if (!latest.stateCorrupted && latest.promptSeq > state.promptSeq) {
-    return { ok: false, error: "Stale promptSeq cannot overwrite newer state", lostLock: true };
+  const lockTs = typeof lockMeta === "object" && lockMeta ? Number(lockMeta.lockTs) || 0 : 0;
+  const lockToken = typeof lockMeta === "string" ? lockMeta : lockMeta?.lockToken || "";
+  if (!latest.stateCorrupted && (latest._lockTs > lockTs || latest.promptSeq > state.promptSeq)) {
+    return { ok: false, error: "Stale state snapshot cannot overwrite newer state", lostLock: true };
   }
-  return atomicWriteJson(stateFile, state);
+  state._lockTs = Math.max(Number(state._lockTs) || 0, lockTs);
+  let snapRes = { ok: true, error: null };
+  if (lockToken) {
+    const snapName = `${path.basename(stateFile)}.snap.${lockToken}.json`;
+    snapRes = atomicWriteJson(path.join(path.dirname(stateFile), snapName), state);
+    if (snapRes.ok) {
+      pruneOldStateSnapshots(stateFile, snapName);
+    }
+  }
+  const primaryRes = atomicWriteJson(stateFile, state);
+  return primaryRes.ok ? primaryRes : snapRes.ok ? snapRes : primaryRes;
 }
 
-function writeFencedAbort(stateFile, abortFile, abortRecord, lockToken) {
-  if (!ownsSessionLock(stateFile, lockToken)) {
+function writeFencedAbort(stateFile, abortFile, abortRecord, lockMeta) {
+  if (!ownsSessionLock(stateFile, lockMeta)) {
     return { ok: false, error: "Lock ownership lost before abort write", lostLock: true };
   }
+  const lockTs = typeof lockMeta === "object" && lockMeta ? Number(lockMeta.lockTs) || 0 : 0;
+  abortRecord._lockTs = lockTs;
   return atomicWriteJson(abortFile, abortRecord);
 }
 
 function withSessionLock(stateFile, fn, onLockError) {
-  if (!stateFile) return fn("State file path unavailable", "");
+  if (!stateFile) return fn("State file path unavailable", { lockToken: "", lockTs: Date.now() });
   const lockPath = `${stateFile}.lock`;
-  const lockToken = `${process.pid}:${crypto.randomBytes(6).toString("hex")}`;
+  const lockToken = `${process.pid}-${crypto.randomBytes(6).toString("hex")}`;
   const deadline = Date.now() + LOCK_WAIT_MS;
   let acquired = false;
+  let lockTs = Date.now();
   while (!acquired) {
     try {
       if (ACTIVE_IN_PROCESS_LOCKS.has(lockPath) || fs.existsSync(lockPath)) {
@@ -393,7 +476,8 @@ function withSessionLock(stateFile, fn, onLockError) {
         eexist.code = "EEXIST";
         throw eexist;
       }
-      fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, ts: Date.now(), token: lockToken }), {
+      lockTs = Date.now();
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, ts: lockTs, token: lockToken }), {
         encoding: "utf8",
         flag: "wx",
       });
@@ -402,7 +486,7 @@ function withSessionLock(stateFile, fn, onLockError) {
     } catch (err) {
       if (!err || err.code !== "EEXIST") {
         const errMsg = String(err?.code || err?.message || "Lock creation failed");
-        return onLockError ? onLockError(errMsg, false) : fn(errMsg, "");
+        return onLockError ? onLockError(errMsg, false) : fn(errMsg, { lockToken: "", lockTs: Date.now() });
       }
       if (!ACTIVE_IN_PROCESS_LOCKS.has(lockPath)) {
         try {
@@ -422,7 +506,7 @@ function withSessionLock(stateFile, fn, onLockError) {
     }
   }
   try {
-    return fn(null, lockToken);
+    return fn(null, { lockToken, lockTs });
   } finally {
     if (acquired) {
       ACTIVE_IN_PROCESS_LOCKS.delete(lockPath);
@@ -937,6 +1021,19 @@ function out(obj) {
   process.stdout.write(JSON.stringify(obj));
 }
 
+function isAbortStaleByClear(abortObj, state) {
+  if (!abortObj || abortObj.corrupted) return false;
+  if (
+    state._clearLockTs &&
+    typeof abortObj._lockTs === "number" &&
+    abortObj._lockTs > 0 &&
+    abortObj._lockTs < state._clearLockTs
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function resolvePendingAbort(abortFile, state, incomingTurnId = "") {
   if (state.clearFailedError) {
     return {
@@ -949,6 +1046,7 @@ function resolvePendingAbort(abortFile, state, incomingTurnId = "") {
     const fromEm = readAbort(emFile, state.lang);
     if (
       fromEm &&
+      !isAbortStaleByClear(fromEm, state) &&
       (fromEm.corrupted ||
         state.stateCorrupted ||
         (fromEm.promptSeq === state.promptSeq &&
@@ -958,7 +1056,7 @@ function resolvePendingAbort(abortFile, state, incomingTurnId = "") {
     }
   }
   const fromFile = readAbort(abortFile, state.lang);
-  if (fromFile) {
+  if (fromFile && !isAbortStaleByClear(fromFile, state)) {
     if (
       fromFile.corrupted ||
       state.stateCorrupted ||
@@ -1034,6 +1132,7 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError,
       }
       const cleared = clearAbort(abortFile);
       state.clearFailedError = cleared.ok ? "" : cleared.error;
+      state._clearLockTs = lockToken?.lockTs || Date.now();
       saveSessionState(stateFile, state, lockToken);
       if (!cleared.ok) {
         process.stderr.write(`Watugonnado failed to clear abort marker: ${cleared.error}\n`);
@@ -1093,6 +1192,7 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError,
       }
       const cleared = clearAbort(abortFile);
       state.clearFailedError = cleared.ok ? "" : cleared.error;
+      state._clearLockTs = lockToken?.lockTs || Date.now();
       saveSessionState(stateFile, state, lockToken);
       out({});
       return 0;
@@ -1167,8 +1267,8 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError,
     };
     const writeRes = writeFencedAbort(stateFile, abortFile, abortRecord, lockToken);
     if (writeRes.lostLock) {
-      out({});
-      return 0;
+      process.stderr.write(`Watugonnado lost lock ownership before abort write (${stateFile}.lock)\n`);
+      return 1;
     }
     if (!writeRes.ok) {
       state.pendingAbort = abortRecord;
@@ -1176,8 +1276,8 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError,
     }
     const saved = saveSessionState(stateFile, state, lockToken);
     if (saved.lostLock) {
-      out({});
-      return 0;
+      process.stderr.write(`Watugonnado lost lock ownership before state write (${stateFile}.lock)\n`);
+      return 1;
     }
     if (!writeRes.ok && !saved.ok) {
       const emRes = writeEmergencyAbort(abortFile, abortRecord);
@@ -1227,6 +1327,7 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
     }
     const cleared = clearAbort(abortFile);
     state.clearFailedError = cleared.ok ? "" : cleared.error;
+    state._clearLockTs = lockToken?.lockTs || Date.now();
     const saved = saveSessionState(stateFile, state, lockToken);
     if (!cleared.ok) {
       process.stderr.write(`Watugonnado failed to clear abort marker: ${cleared.error}\n`);
@@ -1391,13 +1492,13 @@ function main() {
 
   const exitCode = withSessionLock(
     stateFile,
-    (lockIoErr, lockToken) => {
+    (lockIoErr, lockMeta) => {
       const effectiveIoErr = ioError || lockIoErr;
       const state = loadState(stateFile);
       if (host === "antigravity") {
-        return handleAntigravity(event, payload, stateFile, abortFile, state, effectiveIoErr, lockToken);
+        return handleAntigravity(event, payload, stateFile, abortFile, state, effectiveIoErr, lockMeta);
       }
-      return handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, effectiveIoErr, lockToken);
+      return handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, effectiveIoErr, lockMeta);
     },
     (lockErrMsg, isTimeout) => {
       const promptHint = String(payload.lastUserInput || payload.prompt || payload.user_prompt || "");
