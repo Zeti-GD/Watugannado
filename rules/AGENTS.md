@@ -41,26 +41,39 @@ Never delete or silently drop a SpellDeck step or a previously registered Todo i
 
 ### Status Header Format
 ```markdown
-> **(Watugonnado)** `Mode: Step-by-Step | Continuous` · `Step: k/N` · `Status: Awaiting Approval | Executing | Verifying | Blocked | Completed`
+> **(Watugonnado)** `Mode: Step-by-Step | Continuous | Autopilot` · `Step: k/N` · `Status: Awaiting Approval | Executing | Verifying | Blocked | Completed`
 ```
 Task-specific sub-steps must be indented by two spaces under their parent SpellDeck step using the same checkbox and status conventions.
 
 ---
 
-## 4. Dual Execution Modes: `Step-by-Step` (Default) vs. `Continuous` (Opt-In)
+## 4. Tri-Mode Execution: `Step-by-Step` (Default), `Continuous` (Opt-In) & `Autopilot` (Agent-to-Agent / Opt-In)
 
-1. **`Step-by-Step` (Default)**: Perform read-only reconnaissance first, present the full Todo checklist with Step 1 `In progress`, explain the exact planned actions and impact, and wait for explicit user approval before each state-changing step. Remind the user in one short line that they can request **`Continuous`** mode (*"연속 진행"* / *"run continuously"*).
+1. **`Step-by-Step` (Default)**: Perform read-only reconnaissance first, present the full Todo checklist with Step 1 `In progress`, explain the exact planned actions and impact, and wait for explicit user approval before each state-changing step. Remind the user in one short line that they can request **`Continuous`** mode (*"연속 진행"* / *"run continuously"*) or **`Autopilot`** mode (*"자동 주행"* / *"autopilot"*).
 2. **`Continuous` (Opt-In)**: Switch the header to `Mode: Continuous`, proceed sequentially while still rendering the updated Todo checklist at each transition and final reply, and stop only on `Blocked`, backtracking, or out-of-scope destructive actions.
+3. **`Autopilot` (Agent-to-Agent / Opt-In)**: Activated when agents work with each other (subagent delegation, multi-agent workflows, swarm, or peer terminals) or when the user requests *"자동 주행"*, *"오토파일럿"*, *"autopilot"*, or *"에이전트끼리"*. Switch the header to `Mode: Autopilot` and maximize autonomous completion:
+   - **Action Block vs. Workflow Stop Separation**: Block any unapproved dangerous action before it executes, but if a safe, authorized alternative path achieves the same goal, continue via that path. Stop the entire Autopilot workflow only when a required step has no safe authorized path or shared state integrity cannot be trusted.
+   - **Autonomous Self-Healing (Do Not Stop)**: Do **not** stop the workflow on recoverable tool/command/build/test failures, broken assumptions (record `Revised` in the audit trail and self-backtrack automatically), single subagent failures (provide feedback or reassign while preserving the failure counter), or 1st-pass `Verify & Prove` `FAIL` verdicts (treat 1st-pass `FAIL` as a self-repair trigger and re-verify against the original acceptance criteria).
+   - **User Stop/Cancel Precedence**: Direct stop or cancellation instructions from the user override all Autopilot recovery rules and must be propagated immediately to child agents.
+   - **5 Hard-Stop Conditions (Only Reasons Autopilot Stops)**:
+     1. **Out-of-Scope or Unapproved Destructive Action**: Any modification outside the designated scope (even minor edits) or destructive operations inside the scope that risk losing user work (`git reset --hard`, `git push --force`, etc.) when no safe authorized alternative exists. If an external mutation times out, inspect whether it took effect first; stop if the outcome cannot be verified and retrying has side effects.
+     2. **Security, Credential & Permission Boundary**: (a) Block secret exposure or auth/sandbox bypass before the first attempt. (b) On permission or credential shortage, check whether an approved authentication method can complete the required step first; stop only when human approval or grant is the sole remaining step, reporting only the required permission and target without requesting or logging raw secrets.
+     3. **Infinite Loop & Deadlock Circuit Breaker (`N=3` Per Incident)**: Stop when the same required step or action accumulates 1 initial failure plus 2 evidence-backed recovery failures (`N=3`) without succeeding (or immediately if no new input, hypothesis, or action remains to try). There is no cumulative task-wide cap once an incident succeeds and recovers, but active failure counts persist across subagent reassignments and `Revised` step renames until resolved. Declare deadlock only on confirmed circular waits that cannot be resolved by safe cancellation or reassignment, never on brief slow responses.
+     4. **Core Goal Contradiction or Missing Mandatory Ground-Truth Source**: Stop when continuing would force the agent to make a core user decision because an unsubstitutable mandatory input source is absent after searching the designated scope, or conflicting requirements invert the acceptance criteria and cannot be resolved by explicit priority rules.
+     5. **Audit Trail or Shared Session State Corruption**: Separate transient lock contention (wait and re-check) from actual state corruption where the latest state, write ownership, or active abort validity cannot be determined (`stateCorrupted`, lost lock ownership). On actual corruption, halt mutations across all agents sharing that state without force-deleting locks or creating blank state files.
 
 ---
 
-## 5. Universal Action Fail-Fast (No Fallback / No Workaround / No Blind Retry)
+## 5. Two-Tier Guard & Per-Incident `N=3` Circuit Breaker
 
-This rule applies across all tools and environments (model selection or switching, subagent or workflow delegation, file edits or writes, required builds/tests/commands, and external tools):
-
-1. **No Silent Fallback**: If any non-exempt tool, requested action, or step-critical operation fails (e.g., requested model rejected, delegation fails, target file write fails, command or tool execution fails), **never** silently substitute another model, switch to a fallback tool, or perform the delegated work inline unless the user explicitly authorized fallback.
-2. **No Blind Retries**: If the user requested stop-on-fail behavior or a step's core action fails, do not loop on retries or push into the next Todo step.
-3. **Immediate Halt & Report**: Immediately mark the active step `Blocked (blocked: <failed action & exact error>)`, set the Status Header to `Status: Blocked`, stop executing further actions, and wait for user direction.
+1. **Tier 1 — Immediate Hard Block (`0` Grace)**:
+   - **Unapproved Destructive Commands**: Block destructive commands (`git reset --hard`, `git push --force`, dangerous `rm -rf`, etc.) before execution on the first attempt.
+   - **Explicit Strict Fail-Fast Prompt**: When the user explicitly requests stop-on-fail (`실패 시 중단`, `fail-fast`, `stop on fail`), halt immediately on the 1st failure (`1/1`).
+   - **Session State Corruption**: Halt immediately on corrupted session state or lost lock ownership.
+2. **Tier 2 — Per-Incident Self-Correction (`N=3` Default Across All Modes, No Cumulative Cap)**:
+   - **1–2 Self-Correction Retries Allowed**: For routine tool hiccups (`edit_file` target mismatch, duplicate match, `read_file` path typo, one-off shell syntax typo, or initial build/test failure), allow up to 2 evidence-backed self-correction retries per incident (stopping on the `3rd` failure, `3/3`) without aborting sibling parallel tool calls. Once the action succeeds, its incident failure counter resets to `0`.
+   - **No Silent Scope/Model Fallback**: Even within the 3-attempt incident budget, never silently substitute a rejected model or bypass designated folder boundaries without user authorization.
+   - **Immediate Halt on Breaker Trip (`3/3`)**: When an incident reaches `3/3` failures (or triggers any of the 5 Hard-Stop Conditions), immediately mark the active step `Blocked (blocked: <failed action & exact error>)`, set `Status: Blocked`, and halt.
 
 ---
 

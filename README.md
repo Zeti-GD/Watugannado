@@ -4,7 +4,7 @@
 
 **Cross-harness engineering workflow, persistent Todo audit trail, Fail-Fast guard, and evidence-first verification plugin for Antigravity, Claude Code, and Codex.**
 
-> *"If you want to go fast, go deep first — keep the Todo audit trail visible on every turn, halt immediately when a critical action fails, and label every claim."*
+> *"If you want to go fast, go deep first — keep the Todo audit trail visible on every turn, block destructive commands and fatal failures immediately, and label every claim."*
 
 Inspired by `pstack`-style engineering rigor, **Watugonnado** (`v1.0.0`) enforces structured SpellDecks, transparent progress tracking, hard runtime Fail-Fast hooks, and falsifiable verification gates across multiple AI coding agents.
 
@@ -16,7 +16,7 @@ Inspired by `pstack`-style engineering rigor, **Watugonnado** (`v1.0.0`) enforce
 - [Core Capabilities](#core-capabilities)
 - [Canonical SpellDecks](#canonical-spelldecks)
 - [7-Status Immutable Audit Trail](#7-status-immutable-audit-trail)
-- [Execution Modes: Step-by-Step vs. Continuous](#execution-modes-step-by-step-vs-continuous)
+- [Execution Modes: Step-by-Step vs. Continuous vs. Autopilot](#execution-modes-step-by-step-vs-continuous-vs-autopilot)
 - [Universal Action Fail-Fast & Guard Hook](#universal-action-fail-fast--guard-hook)
 - [Evidence-First Verification (`watugonnado-verify`)](#evidence-first-verification-watugonnado-verify)
 - [Epistemic Reply Rules](#epistemic-reply-rules)
@@ -30,7 +30,7 @@ AI coding agents often skip planning, silently drop failed or inconvenient steps
 
 1. **No skipped structure**: Every multi-step task starts by matching a canonical SpellDeck and copying its top-level steps verbatim into a visible Todo checklist.
 2. **No silent omissions**: Steps are never deleted mid-task. Every step remains in the audit trail with one of 7 explicit statuses.
-3. **No silent fallbacks**: When a critical tool, model call, delegation, or command fails, the runtime guard hook (`watugonnado-guard.mjs`) halts execution immediately instead of letting the agent work around the failure silently.
+3. **No silent fallbacks or blind loops**: The runtime guard hook (`watugonnado-guard.mjs`) blocks unapproved destructive commands, explicit `fail-fast` prompts, and state corruption immediately, while allowing 1–2 per-incident self-correction retries (stopping at `3/3` and resetting to `0` on success) for routine tool failures.
 4. **No unverified "done" claims**: Every SpellDeck ends with two `(Mandatory: no skip)` gates—`Verify & Prove` and its final cleanup step (`Clean Up & Final Review`, `Clean Up & Final Delivery`, or `Clean Up & Audit Trail`)—backed by concrete execution evidence.
 
 ---
@@ -42,8 +42,8 @@ AI coding agents often skip planning, silently drop failed or inconvenient steps
 | **SpellDeck Router (`watugonnado`)** | Routes feature, bugfix, refactoring, research/docs, and custom orchestration tasks into standardized 5-step SpellDecks. |
 | **Persistent Todo Display** | Renders a live Status Header and full Markdown checklist at the top of every reply while work is active, synced with host trackers (`TodoWrite`, `update_plan`). |
 | **7-Status Audit Trail** | Tracks `Completed`, `Skipped`, `Cancelled`, `Revised`, `In progress`, `Pending`, and `Blocked` without deleting history. |
-| **Dual Execution Modes** | Runs in `Step-by-Step` mode (user confirmation before each state-changing step) by default, with opt-in `Continuous` mode. |
-| **Runtime Fail-Fast Guard** | Node.js hook (`hooks/watugonnado-guard.mjs`) intercepts tool failures across Antigravity, Claude Code, and Codex and blocks further tool calls until the next user prompt. |
+| **Tri-Mode Execution** | Runs in `Step-by-Step` mode (user confirmation before each state-changing step) by default, with opt-in `Continuous` and agent-to-agent `Autopilot` modes. |
+| **Two-Tier Guard & Per-Incident `N=3` Breaker** | Node.js hook (`hooks/watugonnado-guard.mjs`) blocks unapproved destructive commands, explicit `fail-fast` prompts, and state corruption immediately, while allowing 1–2 self-correction retries per incident (stopping on the `3rd` failure, resetting to `0` on success, with no cumulative cap) across all modes. |
 | **Proof-Driven Verification (`watugonnado-verify`)** | Enforces a 4-level verification hierarchy, clean workspace checks, and a mandatory `(Verification Proof Report)` before completion. |
 | **Epistemic Discipline** | Requires tagging every claim as `(measured)`, `(inferred)`, or `(guess)`, and forbids handing checkable verification to the user. |
 
@@ -114,7 +114,7 @@ If new evidence makes a `Skipped` or `Cancelled` step necessary again, its strik
 
 ---
 
-## Execution Modes: Step-by-Step vs. Continuous
+## Execution Modes: Step-by-Step vs. Continuous vs. Autopilot
 
 - **`Step-by-Step` (Default)**:
   1. Perform read-only reconnaissance first.
@@ -124,27 +124,35 @@ If new evidence makes a `Skipped` or `Cancelled` step necessary again, its strik
   - Activated when the user requests *"run continuously"*, *"auto"*, *"연속 진행"*, or *"끝까지 해줘"*.
   - Switches the header to `Mode: Continuous` and executes steps sequentially while rendering the updated checklist at each phase transition.
   - Stops only on `Blocked`, backtracking, or out-of-scope destructive actions.
+- **`Autopilot` (Agent-to-Agent / Opt-In)**:
+  - Activated when agents collaborate (subagent delegation, multi-agent workflows, swarm, or peer terminals) or when the user requests *"autopilot"*, *"agent-to-agent"*, *"자동 주행"*, *"오토파일럿"*, or *"에이전트끼리"*.
+  - **Bounded Self-Healing (Does Not Stop)**: Continues automatically through recoverable tool/build/test failures, plan revisions (`Revised` + self-backtracking), single subagent failures (reassignment with failure-count carryover), and 1st-pass `Verify & Prove` `FAIL` verdicts (repair and re-verify against the same acceptance criteria).
+  - **Action Block vs. Workflow Stop**: Blocks unapproved dangerous actions pre-execution while continuing via safe authorized paths if available; direct user stop/cancel orders override all rules.
+  - **5 Hard-Stop Conditions**:
+    1. **Out-of-Scope or Unapproved Destructive Action**: Edits outside the designated scope or destructive actions inside scope (`git reset --hard`, `git push --force`, etc.) when no safe authorized path exists (on external mutation timeout, check outcome first).
+    2. **Security, Credential & Permission Boundary**: Blocks secret exposure or auth/sandbox bypass before attempt; stops on missing permissions only when human grant is the sole remaining step (never logs/requests raw secrets).
+    3. **Infinite Loop & Deadlock Circuit Breaker (`N=3` Per Incident)**: Halts when an incident fails `N=3` times without succeeding on a required step (1 initial + 2 recovery failures, or sooner with no new hypothesis; resets to `0` on success with no cumulative cap, and carries unresolved counts across subagent reassignments and `Revised` steps), or on unresolvable circular wait deadlocks.
+    4. **Core Goal Contradiction or Missing Mandatory Source**: Halts when continuing would require making a core user decision because an unsubstitutable source is missing or requirements invert the acceptance criteria.
+    5. **Audit Trail or Shared Session State Corruption**: Distinguishes transient lock contention (wait/re-check) from actual corruption (`stateCorrupted`, lost lock ownership), halting mutations across all sharing agents without force-deleting locks.
 
 ---
 
-## Universal Action Fail-Fast & Guard Hook
+## Two-Tier Guard & Per-Incident `N=3` Circuit Breaker
 
-Watugonnado enforces a strict **No Silent Fallback / No Blind Retry** policy both in instructions ([`rules/AGENTS.md`](./rules/AGENTS.md)) and in code ([`hooks/watugonnado-guard.mjs`](./hooks/watugonnado-guard.mjs)).
+Watugonnado enforces **No Silent Fallback** and a **per-incident `N=3` self-correction cap (no cumulative cap)** both in instructions ([`rules/AGENTS.md`](./rules/AGENTS.md)) and in code ([`hooks/watugonnado-guard.mjs`](./hooks/watugonnado-guard.mjs)).
 
 ### How `watugonnado-guard.mjs` Works
 
 1. **Cross-Harness Detection**: Automatically detects `antigravity`, `claude`, or `codex` from CLI flags (`--host=...`), payload shape, or environment variables (`CLAUDECODE`, `CODEX_HOME`, etc.).
-2. **Failure Signal Detection**:
-   - Halts on any non-exempt tool error (`payload.error`, `is_error`, non-zero exit codes, structured error flags, or explicit failure events)
-   - Decodes shell exit codes from host payloads (including chunked backward Codex rollout JSONL inspection for `CommandExecution` items) and restricts `code` / text failure heuristics to shell tools
-   - Explicit fail-test output (`N tests failed`) on shell runs without an authoritative `0` status
-   - User-requested strict fail-fast prompts (`fail-fast`, `stop on fail`, `실패 시 중단`, etc.), ignoring negated instructions
-3. **Benign Probe Filtering**: Single non-chained shell probes where authoritative exit code `1` normally means "no match / absent" (such as `grep`, `rg`, `findstr`, `select-string`, `test-path`, `where`, `which`, `test -e/-f/-d`, `git diff --quiet`) are ignored unless strict fail-fast was explicitly requested; pure echo commands (`echo`, `printf`, `write-output`, `write-host`) only suppress text heuristics, never real non-zero exit codes.
-4. **Hard Execution Block**:
-   - Writes a host- and session-scoped `.abort.json` marker atomically in `PLUGIN_DATA` / `CLAUDE_PLUGIN_DATA` / `os.tmpdir()/watugonnado-guard` with turn-ID isolation and hashed prompt tracking (`promptHash`).
-   - **Antigravity**: Denies subsequent same-turn tool calls via `PreToolUse` (`{ decision: "deny", reason }`) and terminates the turn via `PreInvocation` / `PostInvocation` (`terminationBehavior: "terminate"`).
-   - **Claude Code & Codex**: Returns `{ continue: false, stopReason }` on `PostToolUse` (and `PostToolUseFailure` on Claude Code) and blocks subsequent `PreToolUse` calls with exit code `2`.
-   - **Auto-Reset on New Turn**: Clears the abort state automatically on the next user prompt (`UserPromptSubmit` or `PreInvocation` with a new prompt / `invocationNum === 0`) while ignoring stale events from retired turns, adapting abort messages to English or Korean based on user input.
+2. **Tier 1 Immediate Block (`0` Grace)**:
+   - **Pre-Execution Destructive Command Block**: `PreToolUse` denies `git reset --hard`, `git push --force`/`-f`/`--force-with-lease`, `git clean -f`, `git checkout -- .`, `git restore .`, `git branch -D`, `rm -rf`, `Remove-Item -Recurse`, `Format-Volume`, `mkfs`, and `dd if=` before execution, halting the workflow if repeated `N=3` times.
+   - **Explicit `fail-fast` & State Corruption**: Halts on the first failure (`1/1`) when the user requests `fail-fast` / `stop on fail` / `실패 시 중단` (ignoring negated instructions), and fails closed on corrupted session state or lost lock ownership.
+3. **Tier 2 Per-Incident `N=3` Self-Correction (No Cumulative Cap)**:
+   - Routine tool failures (`edit_file` target mismatch, path typos, shell syntax typos, initial build/test failures) allow 1–2 self-correction retries across all modes without aborting sibling parallel calls, halting only when an incident reaches `3/3` failures.
+   - Succeeding resets that incident counter to `0`; subagents can inherit unresolved counts via `inheritedFailureCount` / `inherited_failure_count` or `WATUGONNADO_INITIAL_FAILURES`.
+4. **Benign Probe Filtering & Hard Execution Block**:
+   - Non-chained shell probes (`grep`, `rg`, `findstr`, `select-string`, `test-path`, `where`, `which`, `test -e/-f/-d`, `git diff --quiet`) returning exit code `1` are not counted unless strict `fail-fast` was requested.
+   - When triggered, writes `.abort.json` atomically to block **Antigravity** (`PreToolUse` `deny`, `Pre/PostInvocation` `terminate`) and **Claude Code / Codex** (`PostToolUse` / `PostToolUseFailure` `continue: false`, subsequent `PreToolUse` exit `2`), resetting automatically on the next user prompt.
 
 ---
 

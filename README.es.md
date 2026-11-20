@@ -4,7 +4,7 @@
 
 **Plugin de flujo de trabajo de ingeniería multiplataforma, registro de auditoría Todo persistente, guardia Fail-Fast y verificación basada en evidencias para Antigravity, Claude Code y Codex.**
 
-> *"Si quieres ir rápido, profundiza primero — mantén el registro de auditoría Todo visible en cada turno, detente de inmediato cuando falle una acción crítica y etiqueta cada afirmación."*
+> *"Si quieres ir rápido, profundiza primero — mantén el registro de auditoría Todo visible en cada turno, bloquea de inmediato comandos destructivos y fallos fatales, y etiqueta cada afirmación."*
 
 Inspirado en la disciplina de ingeniería de `pstack`, **Watugonnado** (`v1.0.0`) impone SpellDecks estandarizados, seguimiento transparente del progreso, hooks Fail-Fast en tiempo de ejecución y compuertas de verificación refutables en distintos agentes de programación con IA.
 
@@ -16,7 +16,7 @@ Inspirado en la disciplina de ingeniería de `pstack`, **Watugonnado** (`v1.0.0`
 - [Capacidades principales](#capacidades-principales)
 - [Los 5 SpellDecks canónicos](#los-5-spelldecks-canónicos)
 - [Registro de auditoría inmutable de 7 estados](#registro-de-auditoría-inmutable-de-7-estados)
-- [Modos de ejecución: Step-by-Step vs. Continuous](#modos-de-ejecución-step-by-step-vs-continuous)
+- [Modos de ejecución: Step-by-Step, Continuous y Autopilot](#modos-de-ejecución-step-by-step-continuous-y-autopilot)
 - [Universal Action Fail-Fast y hook de guardia](#universal-action-fail-fast-y-hook-de-guardia)
 - [Verificación basada en evidencias (`watugonnado-verify`)](#verificación-basada-en-evidencias-watugonnado-verify)
 - [Reglas epistémicas de respuesta](#reglas-epistémicas-de-respuesta)
@@ -30,7 +30,7 @@ Los agentes de código con IA suelen saltarse la planificación, eliminar silenc
 
 1. **Sin omisión de estructura**: Toda tarea multipaso comienza emparejándose con un SpellDeck canónico y copiando sus pasos principales literalmente en una lista de verificación Todo visible.
 2. **Sin omisiones silenciosas**: Nunca se borra un paso durante la tarea. Todos permanecen en el historial con uno de los 7 estados oficiales.
-3. **Sin alternativas silenciosas**: Cuando falla una herramienta crítica, llamada de modelo, delegación o comando, el hook de guardia (`watugonnado-guard.mjs`) detiene la ejecución de inmediato para evitar rodeos no autorizados.
+3. **Sin rodeos no autorizados ni bucles infinitos**: El hook de guardia (`watugonnado-guard.mjs`) bloquea de inmediato comandos destructivos no aprobados, prompts explícitos de `fail-fast` y corrupción de estado, y permite 1–2 reintentos de autorreparación por incidente (`3/3` detiene, se reinicia a `0` al tener éxito, sin límite acumulativo) para fallos rutinarios.
 4. **Sin cierres sin pruebas**: Todo SpellDeck termina con dos compuertas `(Mandatory: no skip)` —`Verify & Prove` y su paso final de cierre (`Clean Up & Final Review`, `Clean Up & Final Delivery` o `Clean Up & Audit Trail`)— respaldadas por evidencia observable.
 
 ---
@@ -42,8 +42,8 @@ Los agentes de código con IA suelen saltarse la planificación, eliminar silenc
 | **Enrutador de SpellDecks (`watugonnado`)** | Enruta tareas de nuevas funciones, corrección de errores, refactorización, investigación/documentación y orquestación personalizada en SpellDecks de 5 pasos. |
 | **Lista Todo persistente** | Muestra un encabezado de estado y la lista Markdown completa al inicio de cada respuesta activa, sincronizada con herramientas nativas (`TodoWrite`, `update_plan`). |
 | **Auditoría de 7 estados** | Registra `Completed`, `Skipped`, `Cancelled`, `Revised`, `In progress`, `Pending` y `Blocked` sin perder historial. |
-| **Modos de ejecución duales** | Funciona por defecto en modo `Step-by-Step` (aprobación del usuario antes de cada cambio de estado) con modo `Continuous` opcional. |
-| **Guardia Fail-Fast en ejecución** | El script Node.js (`hooks/watugonnado-guard.mjs`) intercepta fallos en Antigravity, Claude Code y Codex y bloquea llamadas posteriores hasta el siguiente turno del usuario. |
+| **Modos de ejecución triples** | Funciona por defecto en modo `Step-by-Step` (aprobación del usuario antes de cada cambio de estado), con modos opcionales `Continuous` y `Autopilot` para colaboración entre agentes. |
+| **Guardia de 2 niveles y disyuntor `N=3` por incidente** | El script Node.js (`hooks/watugonnado-guard.mjs`) bloquea de inmediato comandos destructivos no aprobados, prompts explícitos de `fail-fast` y corrupción de estado, mientras permite 1–2 reintentos de autorreparación por incidente en todos los modos (deteniendo al `3er` fallo, reiniciando a `0` al tener éxito, sin límite acumulativo). |
 | **Verificación con pruebas (`watugonnado-verify`)** | Exige una jerarquía de verificación de 4 niveles, control de espacio de trabajo limpio y un `(Verification Proof Report)` obligatorio. |
 | **Disciplina epistémica** | Exige etiquetar cada afirmación como `(measured)`, `(inferred)` o `(guess)`, y prohíbe delegar al usuario comprobaciones ejecutables por el agente. |
 
@@ -114,7 +114,7 @@ Si nueva evidencia vuelve necesario un paso marcado como `Skipped` o `Cancelled`
 
 ---
 
-## Modos de ejecución: Step-by-Step vs. Continuous
+## Modos de ejecución: Step-by-Step, Continuous y Autopilot
 
 - **`Step-by-Step` (Predeterminado)**:
   1. Realiza primero un reconocimiento de solo lectura.
@@ -124,27 +124,35 @@ Si nueva evidencia vuelve necesario un paso marcado como `Skipped` o `Cancelled`
   - Se activa cuando el usuario solicita *"run continuously"*, *"auto"*, *"연속 진행"* o *"끝까지 해줘"*.
   - Cambia el encabezado a `Mode: Continuous` y avanza secuencialmente actualizando la lista en cada transición.
   - Solo se detiene ante `Blocked`, retrocesos (backtracking) o acciones destructivas fuera del alcance.
+- **`Autopilot` (Entre agentes / Opcional)**:
+  - Se activa cuando colaboran múltiples agentes (subagentes, flujos multiagente, swarm o terminales pares) o cuando el usuario solicita *"autopilot"*, *"agent-to-agent"*, *"자동 주행"*, *"오토파일럿"* o *"에이전트끼리"*.
+  - **Autorreparación acotada (no se detiene)**: Continúa ante fallos recuperables de herramientas/compilación/pruebas, revisiones de plan (`Revised`), fallos de un subagente (reasigna conservando el contador) y un primer `FAIL` en `Verify & Prove` (corrige y reverifica con los mismos criterios).
+  - **Bloqueo de acción vs. parada total**: Bloquea acciones peligrosas antes de ejecutarlas y prosigue por una ruta segura autorizada si existe; las órdenes directas de parada/cancelación del usuario prevalecen sobre todo.
+  - **5 condiciones de parada estricta (Hard-Stop)**:
+    1. **Acción destructiva fuera de alcance o no aprobada**: Cambios fuera del alcance designado o acciones destructivas internas (`git reset --hard`, `git push --force`, etc.) sin alternativa segura (ante timeout externo, inspeccionar resultado primero).
+    2. **Frontera de seguridad, credenciales y permisos**: Bloquea exposición de secretos o evasión de sandbox/autenticación antes del primer intento; detiene por falta de permisos solo cuando únicamente falta aprobación humana (sin pedir ni registrar secretos).
+    3. **Disyuntor de bucles infinitos y deadlocks (`N=3` por incidente)**: Detiene tras `N=3` fallos sin éxito en un mismo incidente de un paso obligatorio (1 inicial + 2 recuperaciones fallidas, o antes sin nueva hipótesis; se reinicia a `0` al tener éxito sin límite acumulativo y se hereda entre reasignaciones y `Revised`), o ante interbloqueos circulares irresolubles.
+    4. **Contradicción del objetivo o falta de fuente obligatoria**: Detiene cuando continuar obligaría a sustituir una decisión central del usuario por falta de una fuente insustituible o por requisitos que invierten los criterios de aceptación.
+    5. **Corrupción del historial o estado de sesión compartido**: Distingue la contención transitoria de bloqueo (esperar y reintentar) de la corrupción real (`stateCorrupted`, pérdida de propiedad del bloqueo), deteniendo mutaciones en todos los agentes compartidos sin borrar bloqueos por la fuerza.
 
 ---
 
-## Universal Action Fail-Fast y hook de guardia
+## Guardia de 2 niveles (Two-Tier Guard) y disyuntor `N=3` por incidente
 
-Watugonnado aplica la política estricta de **Sin alternativa silenciosa / Sin reintento ciego** tanto en las instrucciones ([`rules/AGENTS.md`](./rules/AGENTS.md)) como en el código ([`hooks/watugonnado-guard.mjs`](./hooks/watugonnado-guard.mjs)).
+Watugonnado aplica **Sin alternativa silenciosa** y un **límite `N=3` de autorreparación por incidente (sin límite acumulativo)** tanto en las instrucciones ([`rules/AGENTS.md`](./rules/AGENTS.md)) como en el código ([`hooks/watugonnado-guard.mjs`](./hooks/watugonnado-guard.mjs)).
 
 ### Cómo funciona `watugonnado-guard.mjs`
 
 1. **Detección multiplataforma**: Identifica automáticamente `antigravity`, `claude` o `codex` mediante argumentos CLI (`--host=...`), estructura del payload o variables de entorno (`CLAUDECODE`, `CODEX_HOME`, etc.).
-2. **Detección de señales de fallo**:
-   - Se detiene ante cualquier error de herramienta no exento (`payload.error`, `is_error`, códigos de salida distintos de cero, indicadores de error estructurados o eventos explícitos de fallo)
-   - Decodifica códigos de salida de shell (incluyendo lectura inversa por bloques del rollout JSONL de Codex para `CommandExecution`) y restringe las heurísticas de `code` y texto de fallo a herramientas de shell
-   - Salida explícita de pruebas fallidas (`N tests failed`) en ejecuciones de shell sin estado autoritativo `0`
-   - Solicitudes explícitas de detención inmediata en el prompt (`fail-fast`, `stop on fail`, `실패 시 중단`, etc.), ignorando instrucciones negadas
-3. **Exclusión de sondas benignas**: Comandos simples de shell sin encadenamiento cuyo código de salida autoritativo `1` significa ausencia o no coincidencia (`grep`, `rg`, `findstr`, `select-string`, `test-path`, `where`, `which`, `test -e/-f/-d`, `git diff --quiet`) se ignoran salvo que el usuario pida Fail-Fast estricto; los comandos puros de impresión (`echo`, `printf`, `write-output`, `write-host`) solo suprimen heurísticas de texto, nunca códigos de salida reales distintos de cero.
-4. **Bloqueo estricto y reinicio automático**:
-   - Guarda de forma atómica un marcador `.abort.json` aislado por host y sesión en `PLUGIN_DATA`, `CLAUDE_PLUGIN_DATA` o `os.tmpdir()/watugonnado-guard`, con aislamiento por `turn_id` y huella del prompt (`promptHash`).
-   - **Antigravity**: Deniega llamadas posteriores en el mismo turno mediante `PreToolUse` (`{ decision: "deny", reason }`) y finaliza el turno en `PreInvocation` / `PostInvocation` con `terminationBehavior: "terminate"`.
-   - **Claude Code y Codex**: Devuelve `{ continue: false, stopReason }` en `PostToolUse` (y `PostToolUseFailure` en Claude Code) y bloquea los `PreToolUse` siguientes con código de salida `2`.
-   - **Reinicio en nuevo turno**: Ignora eventos tardíos de turnos anteriores y limpia el estado de aborto automáticamente cuando llega un nuevo prompt del usuario (`UserPromptSubmit`, o `PreInvocation` con nuevo prompt / `invocationNum === 0`), adaptando los mensajes de aborto al idioma detectado del usuario (inglés o coreano).
+2. **Nivel 1 Bloqueo inmediato (0 tolerancia)**:
+   - **Bloqueo previo de comandos destructivos**: `PreToolUse` deniega antes de ejecutarse `git reset --hard`, `git push --force`/`-f`/`--force-with-lease`, `git clean -f`, `git checkout -- .`, `git restore .`, `git branch -D`, `rm -rf`, `Remove-Item -Recurse`, `Format-Volume`, `mkfs` y `dd if=`, deteniendo todo el flujo si se repite `N=3` veces.
+   - **`fail-fast` explícito y corrupción de estado**: Detiene al primer fallo (`1/1`) cuando el usuario solicita `fail-fast` / `stop on fail` / `실패 시 중단` (ignorando negaciones) y aplica Fail-Closed ante estado corrupto o pérdida de bloqueo.
+3. **Nivel 2 Autorreparación `N=3` por incidente (sin límite acumulativo)**:
+   - Fallos rutinarios (`edit_file` sin coincidencia exacta, rutas erróneas, errores de sintaxis o fallos iniciales de pruebas) permiten 1–2 reintentos en todos los modos sin abortar llamadas paralelas, deteniendo solo al llegar a `3/3`.
+   - Al tener éxito, el contador del incidente vuelve a `0`; los subagentes pueden heredar conteos activos mediante `inheritedFailureCount` / `inherited_failure_count` o `WATUGONNADO_INITIAL_FAILURES`.
+4. **Exclusión de sondas benignas y bloqueo estricto**:
+   - Sondas simples sin encadenar (`grep`, `rg`, `findstr`, `select-string`, `test-path`, `where`, `which`, `test -e/-f/-d`, `git diff --quiet`) con salida `1` se ignoran salvo petición explícita de `fail-fast`.
+   - Al activarse el bloqueo, escribe `.abort.json` atómicamente para detener **Antigravity** (`PreToolUse` `deny`, `Pre/PostInvocation` `terminate`) y **Claude Code / Codex** (`PostToolUse`/`PostToolUseFailure` `continue: false`, `PreToolUse` exit `2`), reiniciándose automáticamente en el siguiente prompt.
 
 ---
 

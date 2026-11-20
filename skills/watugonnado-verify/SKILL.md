@@ -79,9 +79,11 @@ When completing `Verify & Prove`, include a concise **Verification Proof Report*
 
 *(English replies use `(Verification Proof Report)` and `(measured)` / `(inferred)`.)*
 
-### Handling Verification Failure (Action Fail-Fast & Backtracking)
+### Handling Verification Failure (Action Fail-Fast, Backtracking & Autopilot Self-Repair)
 - If **any** verification check on the agent's own deliverable fails:
-  - Set the verdict to `FAIL`.
+  - Set the current pass verdict to `FAIL`.
   - Keep `Verify & Prove` uncompleted (`Blocked` or `In progress`).
-  - Do not silently ignore or skip the failed check. Follow **Action Fail-Fast** (halt and report if a critical/user-gated action failed) or backtrack in `Step-by-Step` mode to get corrective approval.
+  - Do not silently ignore or skip the failed check, and never weaken the original acceptance criteria.
+  - **In `Step-by-Step` or `Continuous` mode**: Follow the **Two-Tier Guard** (Tier 1 immediate block on unapproved destructive commands, explicit `fail-fast` prompts, and state corruption; Tier 2 per-incident `N=3` self-correction that resets to `0` on success with no cumulative cap) or backtrack in `Step-by-Step` mode to get corrective approval.
+  - **In `Autopilot` mode**: Treat a 1st-pass `FAIL` as a self-repair trigger rather than a workflow stop. Record the failed check and the original acceptance criteria, mark the corrective implementation sub-step as `Revised` / `In progress` (or reassign the subagent while carrying over the unresolved incident failure count), fix the defect, and re-run `Verify & Prove` against the exact same acceptance criteria. Under the **Two-Tier Guard**, Tier 1 (unapproved destructive commands blocked pre-execution and halting if repeated `3` times or lacking a safe path, explicit `fail-fast` halting at `1/1`, and actual state corruption) applies immediately, while Tier 2 allows per-incident recovery up to `N=3` (1 initial failure + 2 failed recovery attempts without succeeding, resetting to `0` on success with no cumulative cap); halt as `Blocked` only on reaching `N=3` or triggering one of the 5 Hard-Stop Conditions.
 - **Audit vs. Target Verdict Separation**: For read-only audits or reviews whose goal is to detect defects in a target artifact, keep separate verdicts for the audit execution itself (`PASS` when audit checks ran accurately and left the workspace clean) and the target artifact's defect findings.

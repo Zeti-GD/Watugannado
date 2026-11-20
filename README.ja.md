@@ -4,7 +4,7 @@
 
 **Antigravity・Claude Code・Codex 向けのクロスハーネス・エンジニアリング・ワークフロー、永続 Todo 監査証跡、Fail-Fast ガード、証拠優先検証プラグイン**
 
-> *"急がばまず深く潜れ — 毎ターン Todo 監査証跡を可視化し、重要な操作が失敗したら即座に停止し、すべての主張に根拠ラベルを付けよ。"*
+> *"急がばまず深く潜れ — 毎ターン Todo 監査証跡を可視化し、破壊的操作と致命的失敗は即座に遮断し、すべての主張に根拠ラベルを付けよ。"*
 
 `pstack` スタイルのエンジニアリング規律に着想を得た **Watugonnado**（`v1.0.0`）は、複数の AI コーディングエージェント環境で標準化されたスペルデッキ（SpellDeck）、透明な進捗追跡、ランタイム Fail-Fast フック、反証可能な検証ゲートを強制します。
 
@@ -16,7 +16,7 @@
 - [主な機能](#主な機能)
 - [5 つの標準スペルデッキ (SpellDeck)](#5-つの標準スペルデッキ-spelldeck)
 - [7 ステータスによる不変の監査証跡](#7-ステータスによる不変の監査証跡)
-- [実行モード: Step-by-Step と Continuous](#実行モード-step-by-step-と-continuous)
+- [実行モード: Step-by-Step と Continuous と Autopilot](#実行モード-step-by-step-と-continuous-と-autopilot)
 - [Universal Action Fail-Fast とガードフック](#universal-action-fail-fast-とガードフック)
 - [証拠優先の検証 (`watugonnado-verify`)](#証拠優先の検証-watugonnado-verify)
 - [認識論的レポート規則](#認識論的レポート規則)
@@ -30,7 +30,7 @@ AI コーディングエージェントは、計画を飛ばしたり、失敗�
 
 1. **手順の省略を防止**: すべての複数ステップ作業は、まず標準スペルデッキ（SpellDeck）のいずれかに割り当て、最上位ステップを原文どおり Todo チェックリストへコピーして開始します。
 2. **暗黙の削除を禁止**: 作業途中で項目を削除することはできません。すべての項目は 7 つの公式ステータスのいずれかで履歴に残ります。
-3. **無断フォールバックを遮断**: 重要なツール、モデル呼び出し、サブエージェント委譲、コマンドが失敗した場合、ランタイムガードフック（`watugonnado-guard.mjs`）が後続処理を即座に停止させ、エージェントによる勝手な回避を防ぎます。
+3. **無断フォールバックと無限ループを遮断**: ランタイムガードフック（`watugonnado-guard.mjs`）が未承認の破壊的コマンド・明示的 `fail-fast` 指示・状態破損を即時遮断し、通常のツール失敗（`edit_file` 不一致等）には累積上限なしの事象あたり `N=3`（1〜2 回の自己修復許可、3 回目停止、成功時 `0` リセット）を適用します。
 4. **根拠なき完了宣言を禁止**: 各スペルデッキの最後にある 2 つのステップ（`Verify & Prove` と最終整理ステップ `Clean Up & Final Review`・`Clean Up & Final Delivery`・`Clean Up & Audit Trail`）は `(Mandatory: no skip)` であり、実行証拠なしには完了にできません。
 
 ---
@@ -42,8 +42,8 @@ AI コーディングエージェントは、計画を飛ばしたり、失敗�
 | **スペルデッキルーター (`watugonnado`)** | 機能実装、バグ修正、リファクタリング、調査・ドキュメント作成、カスタム多段階オーケストレーションを標準 5 ステップへ振り分けます。 |
 | **永続 Todo 表示** | 作業中は毎回の応答先頭にステータスヘッダーと完全な Markdown チェックリストを出力し、ホスト側トラッカー（`TodoWrite`、`update_plan`）とも同期します。 |
 | **7 ステータス監査証跡** | `Completed`、`Skipped`、`Cancelled`、`Revised`、`In progress`、`Pending`、`Blocked` により履歴を失わずに追跡します。 |
-| **デュアル実行モード** | デフォルトの `Step-by-Step`（状態変更ステップごとにユーザー承認を待機）と、オプトインの `Continuous` モードを備えています。 |
-| **ランタイム Fail-Fast ガード** | Node.js スクリプト（`hooks/watugonnado-guard.mjs`）が Antigravity・Claude Code・Codex 上の失敗を検知し、次のユーザー入力までツール呼び出しを遮断します。 |
+| **3 種類の実行モード** | デフォルトの `Step-by-Step`（状態変更ステップごとにユーザー承認を待機）、`Continuous`、エージェント間協調向けの `Autopilot`（自動走行）モードを備えています。 |
+| **2 階層ガードと事象あたり `N=3` サーキットブレーカー** | Node.js スクリプト（`hooks/watugonnado-guard.mjs`）が未承認の破壊的コマンド・明示的 `fail-fast` 指示・状態破損を即時遮断し、通常のツール失敗には全モード共通で累積上限なしの事象あたり `N=3`（1〜2 回の自己修復を許可、3 回目失敗で停止、成功時 `0` リセット）を適用します。 |
 | **証拠優先検証 (`watugonnado-verify`)** | 4 段階の検証階層、クリーンワークスペース検査、必須の `(Verification Proof Report)` を強制します。 |
 | **認識論的規律** | すべての主張・診断・予測・結果に `(measured)`、`(inferred)`、`(guess)` のラベルを付与し、エージェントが実行可能な確認をユーザーへ委ねません。 |
 
@@ -114,7 +114,7 @@ AI コーディングエージェントは、計画を飛ばしたり、失敗�
 
 ---
 
-## 実行モード: Step-by-Step と Continuous
+## 実行モード: Step-by-Step と Continuous と Autopilot
 
 - **`Step-by-Step`（デフォルト）**:
   1. まず読み取り専用の偵察を行います。
@@ -124,27 +124,35 @@ AI コーディングエージェントは、計画を飛ばしたり、失敗�
   - ユーザーが *"run continuously"*、*"auto"*、*"연속 진행"*、*"끝까지 해줘"* などを指示すると有効になります。
   - ヘッダーを `Mode: Continuous` に切り替え、フェーズ遷移ごとに更新したチェックリストを表示しながら順次実行します。
   - `Blocked` の発生、バックトラックが必要な状況、またはスコープ外の破壊的操作に直面した場合のみ停止します。
+- **`Autopilot`（エージェント間協調 / オプトイン）**:
+  - エージェント同士の協調作業（サブエージェント委譲、マルチエージェントワークフロー、スワーム、ピアターミナル）またはユーザーの *"autopilot"*、*"agent-to-agent"*、*"자동 주행"*、*"오토파일럿"*、*"에이전트끼리"* 指示で有効になります。
+  - **範囲内の自己修復（停止しない）**: 回復可能なツール/ビルド/テスト失敗、`Revised` による自己バックトラック、単一サブエージェント失敗（失敗回数を引き継いで再割り当て）、`Verify & Prove` の初回 `FAIL` では停止せず、元の合格基準のまま修正・再検証します。
+  - **操作単位の遮断と全体停止の分離**: 未承認の危険操作のみ実行前に遮断し、安全な認可済み代替経路があれば継続します。ユーザーからの直接停止・中止指示は最優先です。
+  - **5 つのハードストップ条件**:
+    1. **スコープ外・未承認の破壊的操作**: 指定範囲外の変更や、安全な代替経路がない範囲内の破壊的操作（`git reset --hard`、`git push --force` 等。外部変更のタイムアウト時は反映確認を優先）。
+    2. **セキュリティ・認証情報・権限境界**: シークレット露出や認証/サンドボックス回避は初回試行前に遮断し、権限不足は認可済み手段で解決できず人間の承認のみが残った場合に停止（生シークレットの要求・記録は禁止）。
+    3. **無限ループ・デッドロック遮断器（事象あたり `N=3`）**: 同一必須ステップ・操作で成功しないまま事象あたり `N=3` 回失敗（初回 1 回 + 修復失敗 2 回、または新しい仮説がない場合。成功時は `0` にリセットされ累積上限なし、未解決回数は再割り当て・`Revised` でも引継ぎ）、あるいは解消不能な循環待機デッドロック時に停止。
+    4. **核心目標の矛盾・代替不能な必須原本の欠如**: 範囲探索後も代替不能な必須ソースが欠如しているか、要件衝突により合格基準が反転してユーザー判断を代行せざるを得ない場合に停止。
+    5. **監査証跡・共有セッション状態の破損**: 一時的なロック競合（待機再確認）と、最新状態・書き込み権限・中断マーカー有効性を判定できない実破損（`stateCorrupted` 等）を分離し、実破損時は共有する全エージェントの変更を停止（ロック強制削除は禁止）。
 
 ---
 
-## Universal Action Fail-Fast とガードフック
+## 2 階層ガード（Two-Tier Guard）と事象あたり `N=3` サーキットブレーカー
 
-Watugonnado は、ルール定義（[`rules/AGENTS.md`](./rules/AGENTS.md)）とフックスクリプト（[`hooks/watugonnado-guard.mjs`](./hooks/watugonnado-guard.mjs)）の双方で **無断フォールバック禁止 / 盲目的リトライ禁止** を徹底します。
+Watugonnado は、ルール定義（[`rules/AGENTS.md`](./rules/AGENTS.md)）とフックスクリプト（[`hooks/watugonnado-guard.mjs`](./hooks/watugonnado-guard.mjs)）の双方で **無断フォールバック禁止** と **事象あたり `N=3` 自己修復上限（累積上限なし）** を徹底します。
 
 ### `watugonnado-guard.mjs` の仕組み
 
 1. **クロスハーネス自動判定**: CLI フラグ（`--host=...`）、ペイロード形式、環境変数（`CLAUDECODE`、`CODEX_HOME` など）から `antigravity`・`claude`・`codex` を自動判別します。
-2. **失敗シグナル検知**:
-   - 例外対象を除くすべてのツール失敗で即座に停止（`payload.error`、`is_error`、0 以外の終了コード、構造化エラーフラグ、明示的失敗イベント）
-   - ホストペイロードからのシェル終了コード判定（Codex rollout JSONL のチャンク逆方向検索による `CommandExecution` 参照を含む）およびシェルツール限定の `code`・テキストヒューリスティック
-   - 権威ある終了コード `0` を伴わないシェル実行のテスト失敗出力（`N tests failed`）
-   - ユーザーが明示した即停止プロンプト（`fail-fast`、`stop on fail`、`실패 시 중단` など、否定表現は除外）
-3. **無害なプローブコマンドの除外**: パイプ等で連結されておらず権威ある終了コード `1` が「該当なし・不在」を意味する単一シェルコマンド（`grep`、`rg`、`findstr`、`select-string`、`test-path`、`where`、`which`、`test -e/-f/-d`、`git diff --quiet`）は、ユーザーが厳格な Fail-Fast を明示しない限り誤検知しません。純粋な出力コマンド（`echo`、`printf`、`write-output`、`write-host`）はテキストヒューリスティックのみを抑制し、実際の非ゼロ終了コードは無視しません。
-4. **実行の強制停止と自動リセット**:
-   - `PLUGIN_DATA`、`CLAUDE_PLUGIN_DATA`、または `os.tmpdir()/watugonnado-guard` にホスト・セッション単位で名前空間化された `.abort.json` をアトミックに記録し、`turn_id` とプロンプトハッシュ（`promptHash`）でターンを分離します。
-   - **Antigravity**: `PreToolUse` で `{ decision: "deny", reason }` を返して同一ターン内の後続ツール呼び出しを即座に遮断し、`PreInvocation` / `PostInvocation` で `terminationBehavior: "terminate"` によりターンを終了させます。
-   - **Claude Code・Codex**: `PostToolUse`（および Claude Code の `PostToolUseFailure`）で `{ continue: false, stopReason }` を返し、後続の `PreToolUse` を終了コード `2` でブロックします。
-   - **新規ターンでの自動解除**: 次のユーザープロンプトが入力されると（`UserPromptSubmit`、または新規プロンプト / `invocationNum === 0` の `PreInvocation`）、過去ターンの遅延イベントを無視しつつ中断状態を自動的にクリアし、入力言語（英語または韓国語）に応じた停止メッセージを表示します。
+2. **Tier 1 即時遮断（猶予 0 回）**:
+   - **破壊的コマンドの実行前遮断**: `PreToolUse` で `git reset --hard`、`git push --force`/`-f`/`--force-with-lease`、`git clean -f`、`git checkout -- .`、`git restore .`、`git branch -D`、`rm -rf`、`Remove-Item -Recurse`、`Format-Volume`、`mkfs`、`dd if=` を実行前に拒否し、`N=3` 回反復でターン全体を停止します。
+   - **明示的 `fail-fast` と状態破損**: ユーザーが `fail-fast` / `stop on fail` / `실패 시 중단` を指示した場合（否定表現除外）は初回失敗（`1/1`）で即停止し、セッション状態破損・ロック所有権喪失時も Fail-Closed で即遮断します。
+3. **Tier 2 事象あたり `N=3` 自己修復許可（累積上限なし）**:
+   - `edit_file` 不一致、パス誤字、シェル構文ミス、初回ビルド/テスト失敗などの通常エラーは全モードで 1〜2 回の自己修復を許可して並列呼び出しの連鎖停止を防ぎ、同一事象が `3/3` 回失敗した時点でのみ停止します。
+   - 当該ツールやコマンドが成功するとカウンタは `0` にリセットされ、サブエージェントへは `inheritedFailureCount` / `inherited_failure_count` や `WATUGONNADO_INITIAL_FAILURES` で未解決回数を引き継げます。
+4. **無害なプローブ除外と実行の強制停止**:
+   - 非連結の単一プローブコマンド（`grep`、`rg`、`findstr`、`select-string`、`test-path`、`where`、`which`、`test -e/-f/-d`、`git diff --quiet`）の終了コード `1` は厳格な `fail-fast` 指定がない限り失敗回数に含めません。
+   - 停止条件到達時は `.abort.json` をアトミックに記録して **Antigravity**（`PreToolUse` `deny`、`Pre/PostInvocation` `terminate`）と **Claude Code・Codex**（`PostToolUse`/`PostToolUseFailure` `continue: false`、後続 `PreToolUse` 終了コード `2`）を遮断し、新規プロンプトで自動リセットします。
 
 ---
 

@@ -3,16 +3,16 @@ name: watugonnado
 description: >-
   Use at the start of any multi-step coding, debugging, refactoring, research, or documentation task
   to enforce pstack-style verbatim SpellDeck Todo lists, 7-status audit trails (including Cancelled and
-  Revised), step-by-step confirmation or continuous mode, universal Action Fail-Fast, pstack-style
-  epistemic reply rules (measured/inferred/guess), and evidence-first completion across Antigravity,
-  Claude Code, and Codex.
+  Revised), step-by-step confirmation, continuous mode, or agent-to-agent autopilot mode with 5 hard-stop
+  gates, universal Action Fail-Fast, pstack-style epistemic reply rules (measured/inferred/guess), and
+  evidence-first completion across Antigravity, Claude Code, and Codex.
 ---
 
 # Watugonnado — Cross-Harness SpellDeck Router & Persistent Todo Workflow
 
-`watugonnado` combines **`pstack`-style engineering SpellDecks, strict epistemic reporting, and auditable Todo lists** with **Step-by-Step Confirmation** (default), **Continuous Execution** (opt-in), and **Universal Action Fail-Fast**.
+`watugonnado` combines **`pstack`-style engineering SpellDecks, strict epistemic reporting, and auditable Todo lists** with **Step-by-Step Confirmation** (default), **Continuous Execution** (opt-in), **Agent-to-Agent Autopilot** (self-healing with 5 hard-stop gates), and **Universal Action Fail-Fast**.
 
-Core principle: **"If you want to go fast, go deep first — keep the Todo audit trail visible on every turn, halt immediately when a critical action fails, and label every claim."**
+Core principle: **"If you want to go fast, go deep first — keep the Todo audit trail visible on every turn, halt immediately when a critical action fails (or self-heal within Autopilot circuit-breaker bounds), and label every claim."**
 
 ---
 
@@ -27,30 +27,46 @@ Core principle: **"If you want to go fast, go deep first — keep the Todo audit
 1. Set the execution mode:
    - **`Step-by-Step` (Default)**: Pause before executing each state-changing step to get explicit user confirmation (read-only reconnaissance may run before asking).
    - **`Continuous` (Opt-In)**: Activated whenever the user says *"연속 진행"*, *"끝까지 해줘"*, *"run continuously"*, *"auto"*, or similar.
+   - **`Autopilot` (Agent-to-Agent / Opt-In)**: Activated when agents work together (subagent delegation, multi-agent workflows, swarm, or peer agent terminals) or when the user says *"자동 주행"*, *"오토파일럿"*, *"autopilot"*, *"에이전트끼리"*, or similar.
 2. Render the Status Header and the full Markdown Todo checklist at the very top of your response.
 3. If an optional SpellDeck step is unnecessary from the start, **never omit it**; mark it immediately as `Skipped`:
    `- [ ] ~~N. <Step Title> — Skipped (skip: <concrete one-line reason>)~~`
    Steps marked **`(Mandatory: no skip)`** cannot be skipped.
 
-### Phase 3: Execution, Fail-Fast & Status Transitions
+### Phase 3: Execution, Fail-Fast, Autopilot Self-Healing & Status Transitions
 - **Single `In progress` Rule**: Only one top-level step (and one active sub-step) may be marked `In progress` at a time.
-- **Universal Action Fail-Fast**:
-  - When a requested or step-critical action fails (model selection/switching, subagent/workflow delegation, file writes, required commands/tests, or external tool calls), **do not** silently fall back to another model, tool, or inline execution, and **do not** loop on blind retries.
-  - Immediately mark the active step `Blocked (blocked: <failed action & exact error>)`, set the Status Header to `Status: Blocked`, halt execution, and report the failure to the user.
+- **Two-Tier Guard & Per-Incident `N=3` Circuit Breaker (All Modes)**:
+  - **Tier 1 — Immediate Hard Block (`0` Grace)**: Unapproved destructive commands (`git reset --hard`, `git push --force`, etc.) are blocked **before execution on the first attempt** (`PreToolUse` denies the single dangerous call so a safe authorized path can proceed, and halts the workflow if repeated `N=3` times or if no safe path exists). Explicit strict fail-fast user prompts (`실패 시 중단`, `fail-fast`) and actual state/lock corruption (`stateCorrupted`) halt the entire workflow immediately on the first occurrence (`1/1`).
+  - **Tier 2 — Per-Incident Self-Correction (`N=3`, No Cumulative Cap)**: Routine tool failures (`edit_file` target mismatch, path typos, shell syntax typos, or test/build failures) allow 1–2 self-correction retries per incident across all modes without killing sibling parallel tool calls, and halt on the `3rd` failure (`3/3`) for that incident. Once the action succeeds, its incident counter resets to `0`. Never silently substitute a rejected model or bypass scope boundaries.
+  - When an incident hits `3/3` failures (or `1/1` under explicit `fail-fast`), mark the active step `Blocked (blocked: <failed action & exact error>)`, set the Status Header to `Status: Blocked`, halt execution, and report the failure to the user.
+- **Autopilot Self-Healing & 5 Hard-Stop Gates (`Autopilot` Mode)**:
+  - **Action Block vs. Workflow Stop**: Block any unapproved dangerous action before execution; if a safe, authorized alternative path achieves the same goal, continue along that path. Stop the entire Autopilot workflow only when no safe authorized path exists for a required step or shared state integrity cannot be trusted.
+  - **What Autopilot Recovers From Automatically**: Do **not** stop on recoverable tool/build/test failures (up to `N=3` per incident), broken assumptions (record `Revised` and self-backtrack), single subagent failures (reassign or retry while preserving the active incident failure count), or 1st-pass `Verify & Prove` `FAIL` verdicts (fix and re-verify against the original criteria).
+  - **User Stop/Cancel Precedence**: Direct user stop/cancel instructions take top priority over all Autopilot rules and must be propagated immediately to child agents.
+  - **5 Hard-Stop Conditions (Only Reasons Autopilot Stops)**:
+    1. **Out-of-Scope or Unapproved Destructive Action**: Any modification outside the designated scope or unapproved destructive actions inside the scope that risk losing user work (`git reset --hard`, `git push --force`, etc.) when no safe authorized path exists. On external mutation timeouts, inspect whether the change took effect first; stop if unverifiable and retry has side effects.
+    2. **Security, Credential & Permission Boundary**: Block secret exposure or auth/sandbox bypass before the first attempt. On missing permissions/credentials, check whether an approved authentication method can complete the required step; stop only when human approval/grant is the sole remaining path, reporting only the required permission and target (never request or log raw secrets).
+    3. **Infinite Loop & Deadlock Circuit Breaker (`N=3` Per Incident)**: Stop after 1 initial failure + 2 evidence-backed recovery failures (`N=3`) for the same incident on a required step without succeeding (or immediately if no new input, hypothesis, or action remains). Once an incident succeeds, its counter resets to `0` (no cumulative cap). Carry unresolved incident failure counts across subagent reassignments and `Revised` step renames. Declare deadlock only on confirmed circular waits that cannot be resolved by safe cancellation or reassignment.
+    4. **Core Goal Contradiction or Missing Mandatory Ground-Truth Source**: Stop when continuing would require making a core user decision because an unsubstitutable mandatory source is missing in scope or conflicting requirements invert the acceptance criteria.
+    5. **Audit Trail or Shared Session State Corruption**: Separate transient lock contention (wait and re-check) from actual corruption where latest state, write ownership, or active abort validity cannot be verified (`stateCorrupted`, lost lock ownership). On actual corruption, halt mutations across all agents sharing that state without force-deleting locks or creating blank state files.
 - **Cancellation & Revision (`Cancelled` / `Revised`)**:
   - **Cancellation**: If the user withdraws a step or task mid-flight, never delete the step. Mark it `- [ ] ~~N. <Step Title> — Cancelled (cancel: <reason>)~~`, cancel active subagents, leave the workspace clean, and output the snapshot.
   - **Revision**: If scope or approach changes, mark the old step `- [ ] ~~N. <Old Title> — Revised (revised → Na: <old -> new & reason>)~~` and insert `Na` directly underneath.
 - **In `Step-by-Step` mode**:
   1. Show the updated Todo checklist at the top of the reply.
-  2. Apply **Section 4 (`Writing the Reply`)** to summarize the completed step, explain exact planned actions and impact, and ask for explicit confirmation before the next state-changing step (noting *"연속 진행"* / *"continuous"* is available).
+  2. Apply **Section 4 (`Writing the Reply`)** to summarize the completed step, explain exact planned actions and impact, and ask for explicit confirmation before the next state-changing step (noting *"연속 진행"* / *"continuous"* or *"자동 주행"* / *"autopilot"* is available).
 - **In `Continuous` mode**:
   1. Advance through each step sequentially while emitting the updated Todo checklist at each phase transition.
-  2. Do not stop until every step is `Completed`, `Skipped`, `Cancelled`, or `Revised`, unless stopped by `Blocked` or an out-of-scope destructive action.
+  2. Do not stop until every step is `Completed`, `Skipped`, `Cancelled`, or `Revised`, unless stopped by `Blocked`, backtracking, or an out-of-scope destructive action.
+- **In `Autopilot` mode**:
+  1. Advance through each step and self-heal recoverable failures (`Revised` + fix + re-verify) while keeping the Todo audit trail updated.
+  2. Stop only on explicit user cancellation or one of the **5 Hard-Stop Conditions** above.
 
 ### Phase 4: Verification Gate (`watugonnado-verify`, Mandatory: no skip)
 - When reaching `Verify & Prove`, apply [`watugonnado-verify`](../watugonnado-verify/SKILL.md).
 - Gather falsifiable execution evidence and output `(검증 증거 보고)` / `(Verification Proof Report)` matching the reply language.
-- Only after verification passes may you mark `Verify & Prove` and the final cleanup/report step as `Completed`.
+- In `Autopilot` mode, treat a 1st-pass `FAIL` as a trigger to record the failed check and original acceptance criteria, repair the defect, and re-run `Verify & Prove` against the same criteria (subject to the per-incident `N=3` circuit breaker).
+- Only after verification passes (`PASS`) may you mark `Verify & Prove` and the final cleanup/report step as `Completed`.
 
 ---
 
@@ -141,5 +157,5 @@ Apply these rules to **every** conversational turn (both intermediate approval p
 | Hard fail-fast hook | `hooks.json` (`PreToolUse` `deny`, `PostToolUse` + `Pre/PostInvocation` `terminate`) | `hooks/hooks.json` (`PostToolUseFailure` / `PostToolUse` `continue: false`, `PreToolUse` exit `2`) | `hooks/hooks.json` (`PostToolUse` `continue: false`, `PreToolUse` exit `2`) |
 
 ### Backtracking & Safe Pause Protocol
-1. **Backtracking on Failure**: If an error or broken assumption surfaces, do not push forward. Record the failure context, revise the affected step (`Revised`) or reopen the planning/implementation step (`In progress`), and get approval (in `Step-by-Step` mode) before proceeding.
+1. **Backtracking on Failure**: If an error or broken assumption surfaces, do not push forward blindly. Record the failure context, revise the affected step (`Revised`) or reopen the planning/implementation step (`In progress`), and either get approval (in `Step-by-Step` mode), pause (in `Continuous` mode), or execute bounded self-repair within the per-incident `N=3` circuit breaker (in `Autopilot` mode).
 2. **Safe Pause (`wip` Boundary)**: On mid-task stop/pause, cancel active child agents, leave the repository clean, mark cancelled items as `Cancelled`, and output the exact Todo snapshot for cold-start resumption.

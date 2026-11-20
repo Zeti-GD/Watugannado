@@ -4,7 +4,7 @@
 
 **适用于 Antigravity、Claude Code 与 Codex 的跨平台工程工作流、持久化 Todo 审计追踪、Fail-Fast 守卫与证据优先验证插件**
 
-> *"欲速则先深耕 — 在每一轮回复中保持 Todo 审计追踪可见，关键操作失败时立即中止，并为每条陈述标注依据。"*
+> *"欲速则先深耕 — 在每一轮回复中保持 Todo 审计追踪可见，立即拦截破坏性命令与致命失败，并为每条陈述标注依据。"*
 
 受 `pstack` 工程规范启发，**Watugonnado**（`v1.0.0`）在多种 AI 编程代理中强制执行标准化法术卡组（SpellDeck）、透明的任务状态追踪、运行时 Fail-Fast 钩子以及可证伪的验证关卡。
 
@@ -16,7 +16,7 @@
 - [核心功能](#核心功能)
 - [五大标准法术卡组（SpellDecks）](#五大标准法术卡组spelldecks)
 - [7 种状态的不可变审计追踪](#7-种状态的不可变审计追踪)
-- [执行模式：分步确认（Step-by-Step）与连续执行（Continuous）](#执行模式分步确认step-by-step与连续执行continuous)
+- [执行模式：分步确认（Step-by-Step）、连续执行（Continuous）与自动驾驶（Autopilot）](#执行模式分步确认step-by-step连续执行continuous与自动驾驶autopilot)
 - [通用快速失败（Universal Action Fail-Fast）与守卫钩子](#通用快速失败universal-action-fail-fast与守卫钩子)
 - [证据优先验证（`watugonnado-verify`）](#证据优先验证watugonnado-verify)
 - [认知标注与回复规范](#认知标注与回复规范)
@@ -30,7 +30,7 @@ AI 编程代理在执行复杂任务时，常出现跳过规划、悄悄删除�
 
 1. **杜绝跳过流程**：任何多步骤任务在修改状态前，都必须匹配标准 SpellDeck 并将顶层步骤逐字复制到可见的 Todo 清单中。
 2. **杜绝静默删除**：任务过程中绝不删除或隐去任何步骤，所有条目均保留在清单中并标注 7 种官方状态之一。
-3. **杜绝暗中绕过**：当关键工具、模型调用、子代理委派或命令失败时，运行时守卫脚本（`watugonnado-guard.mjs`）会立即阻断后续调用，防止代理擅自降级或绕过。
+3. **杜绝暗中绕过与死循环**：运行时守卫脚本（`watugonnado-guard.mjs`）会立即阻断未授权破坏性命令、显式 `fail-fast` 指令与状态损坏，并对常规工具失败（如 `edit_file` 不匹配）提供无累计上限的单次事件 `N=3` 自愈额度（允许 1–2 次重试，第 3 次中断，成功后归零）。
 4. **杜绝无证据完工**：每个 SpellDeck 的最后两步（`Verify & Prove` 与最终清理步骤 `Clean Up & Final Review`、`Clean Up & Final Delivery` 或 `Clean Up & Audit Trail`）均标记为 `(Mandatory: no skip)`，必须提供真实执行证据后方可标记完成。
 
 ---
@@ -42,8 +42,8 @@ AI 编程代理在执行复杂任务时，常出现跳过规划、悄悄删除�
 | **SpellDeck 路由器（`watugonnado`）** | 将功能开发、缺陷修复、重构、调研文档与自定义多阶段编排任务映射到标准 5 步 SpellDeck。 |
 | **持久化 Todo 展示** | 任务激活期间，在每条回复顶部渲染状态栏与完整 Markdown 清单，并与宿主工具（`TodoWrite`、`update_plan`）保持同步。 |
 | **7 种状态审计追踪** | 通过 `Completed`、`Skipped`、`Cancelled`、`Revised`、`In progress`、`Pending`、`Blocked` 完整保留执行历史。 |
-| **双执行模式** | 默认采用 `Step-by-Step` 模式（每次变更状态前等待用户确认），并支持按需开启 `Continuous` 模式。 |
-| **运行时 Fail-Fast 守卫** | Node.js 钩子脚本（`hooks/watugonnado-guard.mjs`）跨 Antigravity、Claude Code 和 Codex 拦截工具失败并阻断后续调用。 |
+| **三种执行模式** | 默认采用 `Step-by-Step` 模式（每次变更状态前等待用户确认），并支持按需开启 `Continuous` 模式和面向多代理协作的 `Autopilot`（自动驾驶）模式。 |
+| **双层守卫与单次事件 `N=3` 熔断器** | Node.js 钩子脚本（`hooks/watugonnado-guard.mjs`）对未授权破坏性命令、显式 `fail-fast` 指令与状态损坏立即阻断，对常规工具失败在所有模式下提供无累计上限的单次事件 `N=3` 自愈额度（允许 1–2 次自愈重试，第 3 次失败停止，成功后归零）。 |
 | **证据优先验证（`watugonnado-verify`）** | 强制执行 4 级验证体系、干净工作区检查以及必填的 `(Verification Proof Report)`。 |
 | **严谨表述规范** | 要求每条事实、诊断、预测与结果都标注 `(measured)`、`(inferred)` 或 `(guess)`，禁止把代理能运行的检查推给用户。 |
 
@@ -114,7 +114,7 @@ AI 编程代理在执行复杂任务时，常出现跳过规划、悄悄删除�
 
 ---
 
-## 执行模式：分步确认（Step-by-Step）与连续执行（Continuous）
+## 执行模式：分步确认（Step-by-Step）、连续执行（Continuous）与自动驾驶（Autopilot）
 
 - **`Step-by-Step`（默认模式）**：
   1. 先执行只读侦察以掌握真实上下文。
@@ -124,27 +124,35 @@ AI 编程代理在执行复杂任务时，常出现跳过规划、悄悄删除�
   - 当用户发出 *"run continuously"*、*"auto"*、*"연속 진행"* 或 *"끝까지 해줘"* 等指令时开启。
   - 状态栏切换为 `Mode: Continuous`，在每次阶段切换时更新清单并顺序执行。
   - 仅在遇到 `Blocked`、需要回溯（Backtracking）或出现越界破坏性操作时暂停。
+- **`Autopilot`（代理间协作 / 按需启用）**：
+  - 当代理之间协同工作（子代理委派、多代理工作流、Swarm 或同级终端）或用户请求 *"autopilot"*、*"agent-to-agent"*、*"자동 주행"*、*"오토파일럿"*、*"에이전트끼리"* 时开启。
+  - **有界自愈（不中断）**：可恢复的工具/构建/测试失败、因前提变化导致的 `Revised` 回溯、单个子代理失败（结转失败计数后重新分配）以及 `Verify & Prove` 首次 `FAIL` 均不中断流程，而是按原验收标准修复并重验。
+  - **单步拦截与全局中止分离**：执行前先拦截未授权高危操作，若存在安全合规路径则继续推进；用户直接下达的中止/取消指令优先于一切规则。
+  - **5 大硬停止条件**：
+    1. **越界或未授权破坏性操作**：修改指定范围外文件，或在范围内执行无安全替代方案的破坏性操作（`git reset --hard`、`git push --force` 等；外部变更超时先核查结果）。
+    2. **安全、凭据与权限边界**：首次尝试前阻断密钥泄露或鉴权/沙盒绕过；权限不足时先检查合规认证手段，仅在只剩人工授权时停止（绝不索要或记录明文密钥）。
+    3. **死循环与死锁熔断器（单次事件 `N=3`）**：同一必需步骤或操作在未恢复成功前连续失败达 `N=3` 次（首次 1 次 + 恢复失败 2 次，或无新假设可试时提前触发；一旦恢复成功即归零且无全局累计上限，未解决计数跨子代理重派与 `Revised` 继承），或确认存在无法解除的循环等待死锁时停止。
+    4. **核心目标矛盾或缺少不可替代的必需真值源**：范围检索后仍缺少不可替代的必需输入或需求冲突导致验收标准反转、继续执行将替用户做核心决策时停止。
+    5. **审计追踪或共享会话状态损坏**：区分瞬时锁争用（等待重检）与无法判定最新状态、写入所有权或中止标记有效性的真实损坏（`stateCorrupted` 等），后者立即停止所有共享代理的变更且不强行删锁。
 
 ---
 
-## 通用快速失败（Universal Action Fail-Fast）与守卫钩子
+## 双层守卫（Two-Tier Guard）与单次事件 `N=3` 熔断器
 
-Watugonnado 在规则文件（[`rules/AGENTS.md`](./rules/AGENTS.md)）和钩子脚本（[`hooks/watugonnado-guard.mjs`](./hooks/watugonnado-guard.mjs)）中共同贯彻**禁止静默降级 / 禁止盲目重试**原则。
+Watugonnado 在规则文件（[`rules/AGENTS.md`](./rules/AGENTS.md)）和钩子脚本（[`hooks/watugonnado-guard.mjs`](./hooks/watugonnado-guard.mjs)）中共同贯彻**禁止静默降级**与**单次事件 `N=3` 自愈上限（无全局累计上限）**原则。
 
 ### `watugonnado-guard.mjs` 工作机制
 
 1. **跨平台识别**：根据 CLI 参数（`--host=...`）、负载结构或环境变量（`CLAUDECODE`、`CODEX_HOME` 等）自动识别 `antigravity`、`claude` 或 `codex`。
-2. **失败信号捕获**：
-   - 遇到任何非豁免工具错误时立即中止（`payload.error`、`is_error`、非零退出码、结构化错误标志或显式失败事件）
-   - 解析宿主负载中的 Shell 退出码（包括 Codex rollout JSONL 的分块逆向 `CommandExecution` 检索），并将 `code` 与文本启发式匹配限定在 Shell 工具内
-   - 无权威 `0` 状态的 Shell 测试失败输出（`N tests failed`）
-   - 用户明确要求的快速失败指令（`fail-fast`、`stop on fail`、`실패 시 중단` 等，自动忽略否定表述）
-3. **无害探测命令豁免**：对于未串联且权威退出码 `1` 仅表示"未匹配/不存在"的 Shell 探测命令（如 `grep`、`rg`、`findstr`、`select-string`、`test-path`、`where`、`which`、`test -e/-f/-d`、`git diff --quiet`），除非用户明确要求严格 Fail-Fast，否则不会误触发中断；纯输出命令（`echo`、`printf`、`write-output`、`write-host`）仅抑制文本启发式，绝不忽略真实非零退出码。
-4. **硬性阻断与自动复位**：
-   - 在 `PLUGIN_DATA`、`CLAUDE_PLUGIN_DATA` 或 `os.tmpdir()/watugonnado-guard` 下按宿主与会话命名空间原子写入 `.abort.json`，并通过 `turn_id` 与提示词哈希（`promptHash`）隔离轮次。
-   - **Antigravity**：在 `PreToolUse` 返回 `{ decision: "deny", reason }` 即时拦截同轮后续工具调用，并在 `PreInvocation` / `PostInvocation` 阶段以 `terminationBehavior: "terminate"` 结束当前轮次。
-   - **Claude Code 与 Codex**：在 `PostToolUse`（以及 Claude Code 的 `PostToolUseFailure`）返回 `{ continue: false, stopReason }`，并在后续 `PreToolUse` 以退出码 `2` 拦截工具调用。
-   - **新轮次自动清除**：当用户提交新提示词时（`UserPromptSubmit`，或新提示词 / `invocationNum === 0` 的 `PreInvocation`），忽略已过期轮次的延迟事件并自动重置中止状态，按检测到的用户输入语言（英文或韩文）输出中止说明。
+2. **Tier 1 立即阻断（0 次容错）**：
+   - **执行前拦截破坏性命令**：`PreToolUse` 在执行前直接拒绝 `git reset --hard`、`git push --force`/`-f`/`--force-with-lease`、`git clean -f`、`git checkout -- .`、`git restore .`、`git branch -D`、`rm -rf`、`Remove-Item -Recurse`、`Format-Volume`、`mkfs`、`dd if=` 等高危命令，重复 `N=3` 次时中止整轮任务。
+   - **显式 `fail-fast` 指令与状态损坏**：当用户明确要求 `fail-fast` / `stop on fail` / `실패 시 중단`（忽略否定表述）时首次失败（`1/1`）即停；会话状态损坏或失去锁所有权时按 Fail-Closed 立即阻断。
+3. **Tier 2 单次事件 `N=3` 自愈额度（无全局累计上限）**：
+   - `edit_file` 目标不匹配、路径拼写错误、Shell 语法笔误、构建/测试首次失败等常规错误在所有模式下均允许 1–2 次自愈重试且不连坐并行调用，仅当同一事件达到 `3/3` 次失败时才熔断。
+   - 一旦对应工具或 Shell 命令成功即清零该事件计数；子代理可通过 `inheritedFailureCount` / `inherited_failure_count` 或 `WATUGONNADO_INITIAL_FAILURES` 继承未解决计数。
+4. **无害探测豁免与硬性阻断**：
+   - 未串联的单条探测命令（`grep`、`rg`、`findstr`、`select-string`、`test-path`、`where`、`which`、`test -e/-f/-d`、`git diff --quiet`）返回退出码 `1` 时，除非用户要求严格 `fail-fast`，否则不计入失败次数。
+   - 触发中止条件时原子写入 `.abort.json`，拦截 **Antigravity**（`PreToolUse` `deny`、`Pre/PostInvocation` `terminate`）与 **Claude Code / Codex**（`PostToolUse`/`PostToolUseFailure` `continue: false`，后续 `PreToolUse` 退出码 `2`），并在下一条用户提示时自动复位。
 
 ---
 
