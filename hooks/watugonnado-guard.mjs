@@ -354,6 +354,7 @@ function isLiveLock(lockPath, st) {
 function withSessionLock(stateFile, fn, onLockError) {
   if (!stateFile) return fn("State file path unavailable");
   const lockPath = `${stateFile}.lock`;
+  const lockToken = `${process.pid}:${crypto.randomBytes(6).toString("hex")}`;
   const deadline = Date.now() + LOCK_WAIT_MS;
   let acquired = false;
   while (!acquired) {
@@ -363,7 +364,7 @@ function withSessionLock(stateFile, fn, onLockError) {
         eexist.code = "EEXIST";
         throw eexist;
       }
-      fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, ts: Date.now() }), {
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, ts: Date.now(), token: lockToken }), {
         encoding: "utf8",
         flag: "wx",
       });
@@ -397,9 +398,12 @@ function withSessionLock(stateFile, fn, onLockError) {
     if (acquired) {
       ACTIVE_IN_PROCESS_LOCKS.delete(lockPath);
       try {
-        fs.unlinkSync(lockPath);
+        const current = JSON.parse(fs.readFileSync(lockPath, "utf8"));
+        if (current && current.token === lockToken) {
+          fs.unlinkSync(lockPath);
+        }
       } catch {
-        // Ignore lock cleanup failure
+        // Lock already gone or unreadable
       }
     }
   }
@@ -451,29 +455,33 @@ function loadSeqIndex(stateFile) {
   return merged;
 }
 
-function pruneIndexMap(map, currentSeq) {
-  const entries = Object.entries(map);
-  if (entries.length <= MAX_INDEX_ENTRIES) {
-    const minSeq = currentSeq - MAX_INDEX_SEQ_AGE;
-    if (minSeq <= 0) return map;
-    const outMap = {};
-    for (const [k, v] of entries) {
-      if (typeof v === "number" && v >= minSeq) outMap[k] = v;
-    }
-    return outMap;
+function pruneIndexMap(map, currentSeq, preserveEntry = "") {
+  const minSeq = currentSeq - MAX_INDEX_SEQ_AGE;
+  let entries = Object.entries(map).filter(
+    ([k, v]) => typeof v === "number" && (v >= minSeq || k === preserveEntry)
+  );
+  if (entries.length > MAX_INDEX_ENTRIES) {
+    entries.sort((a, b) => {
+      if (a[0] === preserveEntry) return -1;
+      if (b[0] === preserveEntry) return 1;
+      return b[1] - a[1];
+    });
+    entries = entries.slice(0, MAX_INDEX_ENTRIES);
   }
-  entries.sort((a, b) => (b[1] || 0) - (a[1] || 0));
-  return Object.fromEntries(entries.slice(0, MAX_INDEX_ENTRIES));
+  return Object.fromEntries(entries);
 }
 
 function recordSidecarEntry(stateFile, kind, seq, entry) {
   if (!stateFile || !entry) return { ok: false, error: "Sidecar path unavailable" };
   const idx = loadSeqIndex(stateFile);
   const map = kind === "turns" ? idx.turns : idx.keys;
-  if (map[entry] === seq) return { ok: true, error: null };
+  if (map[entry] === seq && Object.keys(map).length <= MAX_INDEX_ENTRIES) {
+    return { ok: true, error: null };
+  }
+  delete map[entry];
   map[entry] = seq;
-  idx.keys = pruneIndexMap(idx.keys, seq);
-  idx.turns = pruneIndexMap(idx.turns, seq);
+  idx.keys = pruneIndexMap(idx.keys, seq, kind === "keys" ? entry : "");
+  idx.turns = pruneIndexMap(idx.turns, seq, kind === "turns" ? entry : "");
   const { primary, emergency } = getIndexFiles(stateFile);
   const res = atomicWriteJson(primary, idx);
   if (res.ok) return res;
@@ -1342,7 +1350,7 @@ function main() {
         event === "PostToolUse" &&
         !extractFailure(payload, event, host)
       ) {
-        process.stderr.write(`Watugonnado warning: ${lockErrMsg} on non-failing PostToolUse; skipping update.\n`);
+        process.stderr.write(`Watugonnado warning: ${lockErrMsg} (${stateFile}.lock) on non-failing PostToolUse; skipping update.\n`);
         out({});
         return 0;
       }
