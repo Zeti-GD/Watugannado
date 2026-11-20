@@ -1202,6 +1202,15 @@ function getAntigravityToolKey(payload) {
   return toolId || (typeof payload.stepIdx === "number" ? `step:${payload.stepIdx}:${toolName}` : "");
 }
 
+function terminateAntigravityStateError(kind, detail, lang) {
+  const reason = buildAbortReason(kind, detail, lang);
+  out({
+    injectSteps: [{ errorMessage: { userMessage: reason } }],
+    terminationBehavior: "terminate",
+  });
+  return 0;
+}
+
 function handleAntigravity(event, payload, stateFile, abortFile, state, ioError, lockToken = "") {
   if (ioError && (event === "PreToolUse" || event === "PreInvocation")) {
     const msg = buildAbortReason("state", `Persistence unavailable: ${ioError}`, state.lang);
@@ -1234,36 +1243,17 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError,
       state.stateCorrupted = false;
       const claimed = claimGeneration(stateFile, state, lockToken, true);
       if (!claimed.ok) {
-        if (claimed.lostLock) {
-          out({
-            injectSteps: [
-              {
-                errorMessage: {
-                  userMessage: buildAbortReason("lock", `${claimed.error} (${stateFile}.lock)`, state.lang),
-                },
-              },
-            ],
-            terminationBehavior: "terminate",
-          });
-          return 0;
-        }
         process.stderr.write(`Watugonnado failed to claim generation: ${claimed.error}\n`);
-        out({});
-        return 0;
+        return terminateAntigravityStateError(
+          claimed.lostLock ? "lock" : "state",
+          `${claimed.error} (${stateFile}${claimed.lostLock ? ".lock" : ""})`,
+          state.lang
+        );
       }
       const cleared = clearAbort(abortFile, lockToken);
       if (cleared.lostLock) {
-        out({
-          injectSteps: [
-            {
-              errorMessage: {
-                userMessage: buildAbortReason("lock", `${cleared.error} (${stateFile}.lock)`, state.lang),
-              },
-            },
-          ],
-          terminationBehavior: "terminate",
-        });
-        return 0;
+        process.stderr.write(`Watugonnado lost lock before abort clear (${stateFile}.lock)\n`);
+        return terminateAntigravityStateError("lock", `${cleared.error} (${stateFile}.lock)`, state.lang);
       }
       state.clearFailedError = cleared.ok ? "" : cleared.error;
       state._clearGen = state._gen;
@@ -1271,18 +1261,13 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError,
       if (!cleared.ok) {
         process.stderr.write(`Watugonnado failed to clear abort marker: ${cleared.error}\n`);
       }
-      if (!saved.ok && saved.lostLock) {
-        out({
-          injectSteps: [
-            {
-              errorMessage: {
-                userMessage: buildAbortReason("lock", `${saved.error} (${stateFile}.lock)`, state.lang),
-              },
-            },
-          ],
-          terminationBehavior: "terminate",
-        });
-        return 0;
+      if (!saved.ok) {
+        process.stderr.write(`Watugonnado failed to save state: ${saved.error}\n`);
+        return terminateAntigravityStateError(
+          saved.lostLock ? "lock" : "state",
+          `${saved.error} (${stateFile}${saved.lostLock ? ".lock" : ""})`,
+          state.lang
+        );
       }
       out({});
       return 0;
@@ -1335,17 +1320,29 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError,
       state.activeAbort = null;
       const claimed = claimGeneration(stateFile, state, lockToken, true);
       if (!claimed.ok) {
-        out({});
-        return 0;
+        process.stderr.write(`Watugonnado failed to claim generation: ${claimed.error}\n`);
+        return terminateAntigravityStateError(
+          claimed.lostLock ? "lock" : "state",
+          `${claimed.error} (${stateFile}${claimed.lostLock ? ".lock" : ""})`,
+          state.lang
+        );
       }
       const cleared = clearAbort(abortFile, lockToken);
       if (cleared.lostLock) {
-        out({});
-        return 0;
+        process.stderr.write(`Watugonnado lost lock before abort clear (${stateFile}.lock)\n`);
+        return terminateAntigravityStateError("lock", `${cleared.error} (${stateFile}.lock)`, state.lang);
       }
       state.clearFailedError = cleared.ok ? "" : cleared.error;
       state._clearGen = state._gen;
-      saveSessionState(stateFile, state, lockToken);
+      const saved = saveSessionState(stateFile, state, lockToken);
+      if (!saved.ok) {
+        process.stderr.write(`Watugonnado failed to save state: ${saved.error}\n`);
+        return terminateAntigravityStateError(
+          saved.lostLock ? "lock" : "state",
+          `${saved.error} (${stateFile}${saved.lostLock ? ".lock" : ""})`,
+          state.lang
+        );
+      }
       out({});
       return 0;
     }
