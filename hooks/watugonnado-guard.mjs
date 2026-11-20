@@ -32,7 +32,10 @@ const PURE_ECHO_CMDS = new Set(["echo", "printf", "write-output", "write-host"])
 const MAX_ROLLOUT_SCAN_BYTES = 8 * 1024 * 1024;
 const ROLLOUT_CHUNK_BYTES = 65_536;
 const LOCK_STALE_MS = 2000;
+const LOCK_MAX_AGE_MS = 15_000;
 const LOCK_WAIT_MS = 3000;
+const MAX_INDEX_SEQ_AGE = 1024;
+const MAX_INDEX_ENTRIES = 8192;
 const LOCK_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
 const ACTIVE_LOCKS_SYM = Symbol.for("watugonnado.activeLocks");
 const ACTIVE_IN_PROCESS_LOCKS =
@@ -332,6 +335,9 @@ function isPidAlive(pid) {
 
 function isLiveLock(lockPath, st) {
   if (ACTIVE_IN_PROCESS_LOCKS.has(lockPath)) return true;
+  if (Date.now() - st.mtimeMs > LOCK_MAX_AGE_MS) {
+    return false;
+  }
   try {
     const parsed = JSON.parse(fs.readFileSync(lockPath, "utf8"));
     if (parsed && typeof parsed.pid === "number" && parsed.pid > 0) {
@@ -445,12 +451,29 @@ function loadSeqIndex(stateFile) {
   return merged;
 }
 
+function pruneIndexMap(map, currentSeq) {
+  const entries = Object.entries(map);
+  if (entries.length <= MAX_INDEX_ENTRIES) {
+    const minSeq = currentSeq - MAX_INDEX_SEQ_AGE;
+    if (minSeq <= 0) return map;
+    const outMap = {};
+    for (const [k, v] of entries) {
+      if (typeof v === "number" && v >= minSeq) outMap[k] = v;
+    }
+    return outMap;
+  }
+  entries.sort((a, b) => (b[1] || 0) - (a[1] || 0));
+  return Object.fromEntries(entries.slice(0, MAX_INDEX_ENTRIES));
+}
+
 function recordSidecarEntry(stateFile, kind, seq, entry) {
   if (!stateFile || !entry) return { ok: false, error: "Sidecar path unavailable" };
   const idx = loadSeqIndex(stateFile);
   const map = kind === "turns" ? idx.turns : idx.keys;
   if (map[entry] === seq) return { ok: true, error: null };
   map[entry] = seq;
+  idx.keys = pruneIndexMap(idx.keys, seq);
+  idx.turns = pruneIndexMap(idx.turns, seq);
   const { primary, emergency } = getIndexFiles(stateFile);
   const res = atomicWriteJson(primary, idx);
   if (res.ok) return res;
@@ -466,6 +489,29 @@ function recordSidecarEntry(stateFile, kind, seq, entry) {
   return res;
 }
 
+function readLegacyEntryInSeq(stateFile, kind, seq, entry, entryHash) {
+  const dir = path.dirname(stateFile);
+  const base = path.basename(stateFile);
+  for (const fp of [
+    `${stateFile}.${kind}.${seq}.${entryHash}.json`,
+    path.join(os.tmpdir(), "watugonnado-guard-emergency", `${base}.${kind}.${seq}.${entryHash}.json`),
+  ]) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(fp, "utf8"));
+      if (parsed && parsed.entry === entry) return true;
+    } catch {
+      // Absent
+    }
+  }
+  try {
+    const raw = fs.readFileSync(`${stateFile}.${kind}.${seq}.txt`, "utf8");
+    if (raw.split(/\r?\n/).includes(entry)) return true;
+  } catch {
+    // Absent
+  }
+  return false;
+}
+
 function hasEntryInEarlierSeq(stateFile, kind, currentSeq, entry) {
   if (!stateFile || !entry || currentSeq <= 0) return false;
   const idx = loadSeqIndex(stateFile);
@@ -474,14 +520,17 @@ function hasEntryInEarlierSeq(stateFile, kind, currentSeq, entry) {
   if (typeof recordedSeq === "number") {
     return recordedSeq < currentSeq;
   }
-  // O(1) compatibility check for legacy seq-1 or seq-1-file (.keys.1.txt)
-  for (const s of [1, currentSeq - 1]) {
-    if (s < 0 || s >= currentSeq) continue;
-    try {
-      const raw = fs.readFileSync(`${stateFile}.${kind}.${s}.txt`, "utf8");
-      if (raw.split(/\r?\n/).includes(entry)) return true;
-    } catch {
-      // Absent
+  // Compatibility fallback for legacy per-seq sidecars without O(N) scan on large sessions
+  const entryHash = hashPrompt(String(entry));
+  if (currentSeq <= 32) {
+    for (let s = 0; s < currentSeq; s += 1) {
+      if (readLegacyEntryInSeq(stateFile, kind, s, entry, entryHash)) return true;
+    }
+  } else {
+    for (const s of [0, 1, currentSeq - 2, currentSeq - 1]) {
+      if (s >= 0 && s < currentSeq && readLegacyEntryInSeq(stateFile, kind, s, entry, entryHash)) {
+        return true;
+      }
     }
   }
   return false;
@@ -1297,7 +1346,7 @@ function main() {
         out({});
         return 0;
       }
-      const reason = buildAbortReason("lock", `${lockErrMsg}; failing closed.`, lang);
+      const reason = buildAbortReason("lock", `${lockErrMsg} (${stateFile}.lock); failing closed.`, lang);
       process.stderr.write(`${reason}\n`);
       if (host === "antigravity") {
         if (event === "PreToolUse") {
