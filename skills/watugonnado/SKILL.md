@@ -100,16 +100,18 @@ Use the canonical English step titles for English replies and the parenthesized 
 Always place this block at the top of your reply while work is active:
 
 ```markdown
-> **(Watugonnado)** `Mode: Step-by-Step` · `Step: 4/6` · `Status: Awaiting Approval`
+> **(Watugonnado)** `Mode: Step-by-Step` · `Step: 3/5` · `Status: Awaiting Approval`
 
 - [x] ~~1. 컨텍스트 및 코드 심층 파악 — 완료~~
-- [ ] ~~2. 초기 설계안 — 변경됨 (revised → 2a: 요구사항 변경으로 재설계)~~
-  - [x] ~~2a. 개정 설계안 — 완료~~
-- [ ] ~~3. 선택적 보조 스크립트 — 건너뜀 (skip: 기존 런타임으로 대체)~~
-  - [ ] ~~3a. 임시 마이그레이션 — 취소됨 (cancel: 사용자 요청으로 철회)~~
-- [ ] **4. 구현 — 진행 중**
-- [ ] 5. 검증 및 증거 확인 (Mandatory: no skip) — 대기
-- [ ] 6. 워크스페이스 정리 및 최종 보고 (Mandatory: no skip) — 대기
+- [x] ~~2. 설계 및 영향 범위 계획 — 완료~~
+  - [ ] ~~2a. 초기 설계안 — 변경됨 (revised → 2b: 요구사항 변경으로 재설계)~~
+  - [x] ~~2b. 개정 설계안 — 완료~~
+- [ ] **3. 구현 — 진행 중**
+  - [ ] ~~3a. 선택적 보조 스크립트 — 건너뜀 (skip: 기존 런타임으로 대체)~~
+  - [ ] ~~3b. 임시 마이그레이션 — 취소됨 (cancel: 사용자 요청으로 철회)~~
+  - [ ] **3c. 핵심 모듈 구현 — 진행 중**
+- [ ] 4. 검증 및 증거 확인 (Mandatory: no skip) — 대기
+- [ ] 5. 워크스페이스 정리 및 최종 보고 (Mandatory: no skip) — 대기
 ```
 
 ---

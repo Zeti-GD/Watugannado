@@ -144,7 +144,7 @@ Watugonnado aplica la política estricta de **Sin alternativa silenciosa / Sin r
    - Guarda de forma atómica un marcador `.abort.json` aislado por host y sesión en `PLUGIN_DATA`, `CLAUDE_PLUGIN_DATA` o `os.tmpdir()/watugonnado-guard`, con aislamiento por `turn_id` y huella del prompt (`promptHash`).
    - **Antigravity**: Deniega llamadas posteriores en el mismo turno mediante `PreToolUse` (`{ decision: "deny", reason }`) y finaliza el turno en `PreInvocation` / `PostInvocation` con `terminationBehavior: "terminate"`.
    - **Claude Code y Codex**: Devuelve `{ continue: false, stopReason }` en `PostToolUse` (y `PostToolUseFailure` en Claude Code) y bloquea los `PreToolUse` siguientes con código de salida `2`.
-   - **Reinicio en nuevo turno**: Ignora eventos tardíos de turnos anteriores y limpia el estado de aborto automáticamente cuando llega un nuevo prompt del usuario.
+   - **Reinicio en nuevo turno**: Ignora eventos tardíos de turnos anteriores y limpia el estado de aborto automáticamente cuando llega un nuevo prompt del usuario (`UserPromptSubmit`, o `PreInvocation` con nuevo prompt / `invocationNum === 0`), adaptando los mensajes de aborto al idioma detectado del usuario (inglés o coreano).
 
 ---
 

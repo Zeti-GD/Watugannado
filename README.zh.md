@@ -144,7 +144,7 @@ Watugonnado 在规则文件（[`rules/AGENTS.md`](./rules/AGENTS.md)）和钩子
    - 在 `PLUGIN_DATA`、`CLAUDE_PLUGIN_DATA` 或 `os.tmpdir()/watugonnado-guard` 下按宿主与会话命名空间原子写入 `.abort.json`，并通过 `turn_id` 与提示词哈希（`promptHash`）隔离轮次。
    - **Antigravity**：在 `PreToolUse` 返回 `{ decision: "deny", reason }` 即时拦截同轮后续工具调用，并在 `PreInvocation` / `PostInvocation` 阶段以 `terminationBehavior: "terminate"` 结束当前轮次。
    - **Claude Code 与 Codex**：在 `PostToolUse`（以及 Claude Code 的 `PostToolUseFailure`）返回 `{ continue: false, stopReason }`，并在后续 `PreToolUse` 以退出码 `2` 拦截工具调用。
-   - **新轮次自动清除**：当用户提交新提示词时忽略已过期轮次的延迟事件并自动重置中止状态，按检测到的语言输出中止说明。
+   - **新轮次自动清除**：当用户提交新提示词时（`UserPromptSubmit`，或新提示词 / `invocationNum === 0` 的 `PreInvocation`），忽略已过期轮次的延迟事件并自动重置中止状态，按检测到的用户输入语言（英文或韩文）输出中止说明。
 
 ---
 

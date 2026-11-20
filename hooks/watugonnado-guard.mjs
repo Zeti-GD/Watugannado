@@ -34,6 +34,7 @@ const ROLLOUT_CHUNK_BYTES = 65_536;
 const LOCK_STALE_MS = 5000;
 const LOCK_WAIT_MS = 1000;
 const LOCK_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
+const ACTIVE_IN_PROCESS_LOCKS = new Set();
 
 const EN_DIRECTIVE_RE =
   /\b(?:reply|respond|answer|write)\s+in\s+english\b|\benglish\s+(?:only|please)\b|영어로\s*(?:답변|대답|작성|말해)/i;
@@ -317,44 +318,51 @@ function sleepMs(ms) {
   Atomics.wait(LOCK_SLEEP_BUF, 0, 0, ms);
 }
 
-function withSessionLock(stateFile, fn, onTimeout) {
-  if (!stateFile) return fn();
+function withSessionLock(stateFile, fn, onLockError) {
+  if (!stateFile) return fn("State file path unavailable");
   const lockPath = `${stateFile}.lock`;
   const deadline = Date.now() + LOCK_WAIT_MS;
   let acquired = false;
   while (!acquired) {
     try {
-      if (fs.existsSync(lockPath)) {
+      if (ACTIVE_IN_PROCESS_LOCKS.has(lockPath) || fs.existsSync(lockPath)) {
         const eexist = new Error("EEXIST");
         eexist.code = "EEXIST";
         throw eexist;
       }
-      fs.writeFileSync(lockPath, String(process.pid), { encoding: "utf8", flag: "wx" });
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, ts: Date.now() }), {
+        encoding: "utf8",
+        flag: "wx",
+      });
       acquired = true;
+      ACTIVE_IN_PROCESS_LOCKS.add(lockPath);
     } catch (err) {
       if (!err || err.code !== "EEXIST") {
-        // Directory unwritable or locking unsupported; let handler inspect ioError/write failures
-        return fn();
+        const errMsg = String(err?.code || err?.message || "Lock creation failed");
+        return onLockError ? onLockError(errMsg, false) : fn(errMsg);
       }
-      try {
-        const st = fs.statSync(lockPath);
-        if (Date.now() - st.mtimeMs > LOCK_STALE_MS) {
-          fs.unlinkSync(lockPath);
-          continue;
+      if (!ACTIVE_IN_PROCESS_LOCKS.has(lockPath)) {
+        try {
+          const st = fs.statSync(lockPath);
+          if (Date.now() - st.mtimeMs > LOCK_STALE_MS) {
+            fs.unlinkSync(lockPath);
+            continue;
+          }
+        } catch {
+          // Lock disappeared or unreadable; retry briefly
         }
-      } catch {
-        // Lock disappeared or unreadable; retry briefly
       }
       if (Date.now() >= deadline) {
-        return onTimeout ? onTimeout() : 1;
+        return onLockError ? onLockError("Session lock acquisition timed out", true) : 1;
       }
       sleepMs(10);
     }
   }
   try {
-    return fn();
+    return fn(null);
   } finally {
     if (acquired) {
+      ACTIVE_IN_PROCESS_LOCKS.delete(lockPath);
       try {
         fs.unlinkSync(lockPath);
       } catch {
@@ -370,29 +378,66 @@ function getEntrySidecarFile(stateFile, kind, seq, entry) {
   return `${stateFile}.${kind}.${seq}.${h}.json`;
 }
 
+function getEmergencyEntrySidecarFile(stateFile, kind, seq, entry) {
+  if (!stateFile || !entry) return null;
+  const h = hashPrompt(String(entry));
+  const base = path.basename(stateFile);
+  return path.join(os.tmpdir(), "watugonnado-guard-emergency", `${base}.${kind}.${seq}.${h}.json`);
+}
+
+function getLegacyTextSidecarFile(stateFile, kind, seq) {
+  if (!stateFile) return null;
+  return `${stateFile}.${kind}.${seq}.txt`;
+}
+
 function hasEntryInSeq(stateFile, kind, seq, entry) {
-  const fp = getEntrySidecarFile(stateFile, kind, seq, entry);
-  if (!fp) return false;
-  try {
-    const raw = fs.readFileSync(fp, "utf8");
-    const parsed = JSON.parse(raw);
-    return Boolean(parsed && parsed.entry === entry);
-  } catch {
-    return false;
+  for (const fp of [
+    getEntrySidecarFile(stateFile, kind, seq, entry),
+    getEmergencyEntrySidecarFile(stateFile, kind, seq, entry),
+  ]) {
+    if (!fp) continue;
+    try {
+      const raw = fs.readFileSync(fp, "utf8");
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.entry === entry) return true;
+    } catch {
+      // Try next candidate
+    }
   }
+  const legacyTxt = getLegacyTextSidecarFile(stateFile, kind, seq);
+  if (legacyTxt) {
+    try {
+      const raw = fs.readFileSync(legacyTxt, "utf8");
+      if (raw.split(/\r?\n/).includes(entry)) return true;
+    } catch {
+      // No legacy sidecar
+    }
+  }
+  return false;
 }
 
 function recordSidecarEntry(stateFile, kind, seq, entry) {
   const fp = getEntrySidecarFile(stateFile, kind, seq, entry);
-  if (!fp) return;
-  if (hasEntryInSeq(stateFile, kind, seq, entry)) return;
-  atomicWriteJson(fp, { seq, entry });
+  if (!fp) return { ok: false, error: "Sidecar path unavailable" };
+  if (hasEntryInSeq(stateFile, kind, seq, entry)) return { ok: true, error: null };
+  const primary = atomicWriteJson(fp, { seq, entry });
+  if (primary.ok) return primary;
+  const emFp = getEmergencyEntrySidecarFile(stateFile, kind, seq, entry);
+  if (emFp) {
+    try {
+      fs.mkdirSync(path.dirname(emFp), { recursive: true });
+      const emRes = atomicWriteJson(emFp, { seq, entry });
+      if (emRes.ok) return emRes;
+    } catch {
+      // Fall through to failure return
+    }
+  }
+  return primary;
 }
 
 function hasEntryInEarlierSeq(stateFile, kind, currentSeq, entry) {
   if (!stateFile || !entry || currentSeq <= 0) return false;
-  const startSeq = Math.max(0, currentSeq - 512);
-  for (let s = startSeq; s < currentSeq; s += 1) {
+  for (let s = 0; s < currentSeq; s += 1) {
     if (hasEntryInSeq(stateFile, kind, s, entry)) {
       return true;
     }
@@ -884,7 +929,14 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError)
     }
     const toolKey = getAntigravityToolKey(payload);
     if (toolKey && !state.stateCorrupted) {
-      recordSidecarEntry(stateFile, "keys", state.promptSeq, toolKey);
+      if (!hasEntryInEarlierSeq(stateFile, "keys", state.promptSeq, toolKey)) {
+        const rec = recordSidecarEntry(stateFile, "keys", state.promptSeq, toolKey);
+        if (!rec.ok) {
+          const msg = buildAbortReason("state", `Failed to persist tool key sidecar: ${rec.error}`, state.lang);
+          out({ decision: "deny", reason: msg });
+          return 0;
+        }
+      }
     }
     out({ decision: "allow" });
     return 0;
@@ -1047,12 +1099,21 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
       process.stderr.write(pending.reason + "\n");
       return 2;
     }
-    if (incomingTurnId && state.retiredTurnIds.includes(incomingTurnId)) {
+    if (
+      incomingTurnId &&
+      (state.retiredTurnIds.includes(incomingTurnId) ||
+        hasEntryInEarlierSeq(stateFile, "turns", state.promptSeq, incomingTurnId))
+    ) {
       out({});
       return 0;
     }
     if (incomingTurnId && !state.stateCorrupted && !state.activeTurnId) {
-      recordSidecarEntry(stateFile, "turns", state.promptSeq, incomingTurnId);
+      const rec = recordSidecarEntry(stateFile, "turns", state.promptSeq, incomingTurnId);
+      if (!rec.ok) {
+        const msg = buildAbortReason("state", `Failed to persist turn sidecar: ${rec.error}`, state.lang);
+        process.stderr.write(msg + "\n");
+        return 2;
+      }
     }
     out({});
     return 0;
@@ -1061,12 +1122,10 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
   if (event === "PostToolUseFailure" || event === "PostToolUse") {
     let turnUpdated = false;
     if (incomingTurnId) {
-      if (state.retiredTurnIds.includes(incomingTurnId)) {
-        out({});
-        return 0;
-      }
-      const inCurrentTurns = hasEntryInSeq(stateFile, "turns", state.promptSeq, incomingTurnId);
-      if (!inCurrentTurns && hasEntryInEarlierSeq(stateFile, "turns", state.promptSeq, incomingTurnId)) {
+      if (
+        state.retiredTurnIds.includes(incomingTurnId) ||
+        hasEntryInEarlierSeq(stateFile, "turns", state.promptSeq, incomingTurnId)
+      ) {
         out({});
         return 0;
       }
@@ -1082,6 +1141,7 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
         state.lastObservedTurnId = incomingTurnId;
         turnUpdated = true;
       }
+      recordSidecarEntry(stateFile, "turns", state.promptSeq, incomingTurnId);
     }
 
     const toolId = String(payload.tool_use_id || "");
@@ -1176,15 +1236,18 @@ function main() {
 
   const exitCode = withSessionLock(
     stateFile,
-    () => {
+    (lockIoErr) => {
+      const effectiveIoErr = ioError || lockIoErr;
       const state = loadState(stateFile);
       if (host === "antigravity") {
-        return handleAntigravity(event, payload, stateFile, abortFile, state, ioError);
+        return handleAntigravity(event, payload, stateFile, abortFile, state, effectiveIoErr);
       }
-      return handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, ioError);
+      return handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, effectiveIoErr);
     },
-    () => {
-      const reason = buildAbortReason("lock", "Session lock acquisition timed out; failing closed.", "ko");
+    (lockErrMsg, isTimeout) => {
+      const promptHint = String(payload.lastUserInput || payload.prompt || payload.user_prompt || "");
+      const lang = detectLang(promptHint, loadState(stateFile).lang);
+      const reason = buildAbortReason("lock", `${lockErrMsg}; failing closed.`, lang);
       process.stderr.write(`${reason}\n`);
       if (host === "antigravity") {
         if (event === "PreToolUse") {
@@ -1199,6 +1262,14 @@ function main() {
       }
       if (event === "PreToolUse") {
         return 2;
+      }
+      if (
+        isTimeout &&
+        !ACTIVE_IN_PROCESS_LOCKS.has(`${stateFile}.lock`) &&
+        (event === "UserPromptSubmit" || (event === "PostToolUse" && !extractFailure(payload, event, host)))
+      ) {
+        out({});
+        return 0;
       }
       out({ continue: false, stopReason: reason });
       return 0;

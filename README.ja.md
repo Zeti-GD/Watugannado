@@ -144,7 +144,7 @@ Watugonnado は、ルール定義（[`rules/AGENTS.md`](./rules/AGENTS.md)）と
    - `PLUGIN_DATA`、`CLAUDE_PLUGIN_DATA`、または `os.tmpdir()/watugonnado-guard` にホスト・セッション単位で名前空間化された `.abort.json` をアトミックに記録し、`turn_id` とプロンプトハッシュ（`promptHash`）でターンを分離します。
    - **Antigravity**: `PreToolUse` で `{ decision: "deny", reason }` を返して同一ターン内の後続ツール呼び出しを即座に遮断し、`PreInvocation` / `PostInvocation` で `terminationBehavior: "terminate"` によりターンを終了させます。
    - **Claude Code・Codex**: `PostToolUse`（および Claude Code の `PostToolUseFailure`）で `{ continue: false, stopReason }` を返し、後続の `PreToolUse` を終了コード `2` でブロックします。
-   - **新規ターンでの自動解除**: 次のユーザープロンプトが入力されると過去ターンの遅延イベントを無視しつつ中断状態を自動的にクリアし、入力言語に応じた停止メッセージを表示します。
+   - **新規ターンでの自動解除**: 次のユーザープロンプトが入力されると（`UserPromptSubmit`、または新規プロンプト / `invocationNum === 0` の `PreInvocation`）、過去ターンの遅延イベントを無視しつつ中断状態を自動的にクリアし、入力言語（英語または韓国語）に応じた停止メッセージを表示します。
 
 ---
 

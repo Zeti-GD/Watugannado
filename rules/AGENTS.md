@@ -58,7 +58,7 @@ Task-specific sub-steps must be indented by two spaces under their parent SpellD
 
 This rule applies across all tools and environments (model selection or switching, subagent or workflow delegation, file edits or writes, required builds/tests/commands, and external tools):
 
-1. **No Silent Fallback**: If a requested or step-critical action fails (e.g., requested model rejected, delegation fails, target file write fails, required command fails), **never** silently substitute another model, switch to a fallback tool, or perform the delegated work inline unless the user explicitly authorized fallback.
+1. **No Silent Fallback**: If any non-exempt tool, requested action, or step-critical operation fails (e.g., requested model rejected, delegation fails, target file write fails, command or tool execution fails), **never** silently substitute another model, switch to a fallback tool, or perform the delegated work inline unless the user explicitly authorized fallback.
 2. **No Blind Retries**: If the user requested stop-on-fail behavior or a step's core action fails, do not loop on retries or push into the next Todo step.
 3. **Immediate Halt & Report**: Immediately mark the active step `Blocked (blocked: <failed action & exact error>)`, set the Status Header to `Status: Blocked`, stop executing further actions, and wait for user direction.
 
