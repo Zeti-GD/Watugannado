@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node -e \"const fs=require('fs'),os=require('os'),p=require('path'),u=require('url');const h=os.homedir(),cs=[process.env.CLAUDE_PLUGIN_ROOT,process.env.PLUGIN_ROOT,'.',p.join(h,'.codex/plugins/cache/local-agents/Watugonnado/1.0.0'),p.join(h,'.claude/plugins/cache/local-agents/Watugonnado/1.0.0'),p.join(h,'.agents/plugins/Watugonnado'),p.join(h,'.gemini/config/plugins/Watugonnado')].filter(Boolean);const r=cs.find(d=>fs.existsSync(p.join(d,'hooks','watugonnado-guard.mjs')));if(!r){process.stderr.write('Watugonnado guard not found\\n');process.exit(2);}import(u.pathToFileURL(p.join(r,'hooks','watugonnado-guard.mjs')).href);\" -- --event=UserPromptSubmit",
+            "command": "node -e \"const fs=require('fs'),os=require('os'),p=require('path'),u=require('url');const h=os.homedir(),cs=[process.env.CLAUDE_PLUGIN_ROOT,process.env.PLUGIN_ROOT,p.join(h,'.codex/plugins/cache/local-agents/Watugonnado/1.0.0'),p.join(h,'.claude/plugins/cache/local-agents/Watugonnado/1.0.0'),p.join(h,'.agents/plugins/Watugonnado'),p.join(h,'.gemini/config/plugins/Watugonnado'),'.'].filter(Boolean);const r=cs.find(d=>fs.existsSync(p.join(d,'hooks','watugonnado-guard.mjs')));if(!r){process.stderr.write('Watugonnado guard not found\\n');process.exit(2);}import(u.pathToFileURL(p.join(r,'hooks','watugonnado-guard.mjs')).href);\" -- --event=UserPromptSubmit",
             "timeout": 10
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node -e \"const fs=require('fs'),os=require('os'),p=require('path'),u=require('url');const h=os.homedir(),cs=[process.env.CLAUDE_PLUGIN_ROOT,process.env.PLUGIN_ROOT,'.',p.join(h,'.codex/plugins/cache/local-agents/Watugonnado/1.0.0'),p.join(h,'.claude/plugins/cache/local-agents/Watugonnado/1.0.0'),p.join(h,'.agents/plugins/Watugonnado'),p.join(h,'.gemini/config/plugins/Watugonnado')].filter(Boolean);const r=cs.find(d=>fs.existsSync(p.join(d,'hooks','watugonnado-guard.mjs')));if(!r){process.stderr.write('Watugonnado guard not found\\n');process.exit(2);}import(u.pathToFileURL(p.join(r,'hooks','watugonnado-guard.mjs')).href);\" -- --event=PreToolUse",
+            "command": "node -e \"const fs=require('fs'),os=require('os'),p=require('path'),u=require('url');const h=os.homedir(),cs=[process.env.CLAUDE_PLUGIN_ROOT,process.env.PLUGIN_ROOT,p.join(h,'.codex/plugins/cache/local-agents/Watugonnado/1.0.0'),p.join(h,'.claude/plugins/cache/local-agents/Watugonnado/1.0.0'),p.join(h,'.agents/plugins/Watugonnado'),p.join(h,'.gemini/config/plugins/Watugonnado'),'.'].filter(Boolean);const r=cs.find(d=>fs.existsSync(p.join(d,'hooks','watugonnado-guard.mjs')));if(!r){process.stderr.write('Watugonnado guard not found\\n');process.exit(2);}import(u.pathToFileURL(p.join(r,'hooks','watugonnado-guard.mjs')).href);\" -- --event=PreToolUse",
             "timeout": 10
           }
         ]
@@ -29,7 +29,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node -e \"const fs=require('fs'),os=require('os'),p=require('path'),u=require('url');const h=os.homedir(),cs=[process.env.CLAUDE_PLUGIN_ROOT,process.env.PLUGIN_ROOT,'.',p.join(h,'.codex/plugins/cache/local-agents/Watugonnado/1.0.0'),p.join(h,'.claude/plugins/cache/local-agents/Watugonnado/1.0.0'),p.join(h,'.agents/plugins/Watugonnado'),p.join(h,'.gemini/config/plugins/Watugonnado')].filter(Boolean);const r=cs.find(d=>fs.existsSync(p.join(d,'hooks','watugonnado-guard.mjs')));if(!r){process.stderr.write('Watugonnado guard not found\\n');process.exit(2);}import(u.pathToFileURL(p.join(r,'hooks','watugonnado-guard.mjs')).href);\" -- --event=PostToolUse",
+            "command": "node -e \"const fs=require('fs'),os=require('os'),p=require('path'),u=require('url');const h=os.homedir(),cs=[process.env.CLAUDE_PLUGIN_ROOT,process.env.PLUGIN_ROOT,p.join(h,'.codex/plugins/cache/local-agents/Watugonnado/1.0.0'),p.join(h,'.claude/plugins/cache/local-agents/Watugonnado/1.0.0'),p.join(h,'.agents/plugins/Watugonnado'),p.join(h,'.gemini/config/plugins/Watugonnado'),'.'].filter(Boolean);const r=cs.find(d=>fs.existsSync(p.join(d,'hooks','watugonnado-guard.mjs')));if(!r){process.stderr.write('Watugonnado guard not found\\n');process.exit(2);}import(u.pathToFileURL(p.join(r,'hooks','watugonnado-guard.mjs')).href);\" -- --event=PostToolUse",
             "timeout": 10
           }
         ]
@@ -41,7 +41,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node -e \"const fs=require('fs'),os=require('os'),p=require('path'),u=require('url');const h=os.homedir(),cs=[process.env.CLAUDE_PLUGIN_ROOT,process.env.PLUGIN_ROOT,'.',p.join(h,'.codex/plugins/cache/local-agents/Watugonnado/1.0.0'),p.join(h,'.claude/plugins/cache/local-agents/Watugonnado/1.0.0'),p.join(h,'.agents/plugins/Watugonnado'),p.join(h,'.gemini/config/plugins/Watugonnado')].filter(Boolean);const r=cs.find(d=>fs.existsSync(p.join(d,'hooks','watugonnado-guard.mjs')));if(!r){process.stderr.write('Watugonnado guard not found\\n');process.exit(2);}import(u.pathToFileURL(p.join(r,'hooks','watugonnado-guard.mjs')).href);\" -- --event=PostToolUseFailure",
+            "command": "node -e \"const fs=require('fs'),os=require('os'),p=require('path'),u=require('url');const h=os.homedir(),cs=[process.env.CLAUDE_PLUGIN_ROOT,process.env.PLUGIN_ROOT,p.join(h,'.codex/plugins/cache/local-agents/Watugonnado/1.0.0'),p.join(h,'.claude/plugins/cache/local-agents/Watugonnado/1.0.0'),p.join(h,'.agents/plugins/Watugonnado'),p.join(h,'.gemini/config/plugins/Watugonnado'),'.'].filter(Boolean);const r=cs.find(d=>fs.existsSync(p.join(d,'hooks','watugonnado-guard.mjs')));if(!r){process.stderr.write('Watugonnado guard not found\\n');process.exit(2);}import(u.pathToFileURL(p.join(r,'hooks','watugonnado-guard.mjs')).href);\" -- --event=PostToolUseFailure",
             "timeout": 10
           }
         ]
