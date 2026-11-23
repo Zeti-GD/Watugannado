@@ -111,10 +111,13 @@ if (use("codex")) {
   const file = path.join(home, ".codex", "AGENTS.md");
   const current = exists(file) ? fs.readFileSync(file, "utf8") : "";
   const block = START + "\n" + rules + END + "\n";
-  const a = current.indexOf(START), b = current.indexOf(END);
-  if (a >= 0 && b > a) {
-    if (!dryRun) fs.writeFileSync(file, current.slice(0, a) + block + current.slice(b + END.length).replace(/^\r?\n/, ""));
-    say("replaced rules block in", file);
+  // The current markers, then the older `<!-- BEGIN Watugonnado -->` pair, which is converted.
+  const pairs = [[START, END], ["<!-- BEGIN Watugonnado -->", "<!-- END Watugonnado -->"]];
+  const pair = pairs.find(([s, e]) => current.indexOf(s) >= 0 && current.indexOf(e) > current.indexOf(s));
+  if (pair) {
+    const a = current.indexOf(pair[0]), b = current.indexOf(pair[1]);
+    if (!dryRun) fs.writeFileSync(file, current.slice(0, a) + block + current.slice(b + pair[1].length).replace(/^\r?\n/, ""));
+    say(pair[0] === START ? "replaced rules block in" : "replaced older marked rules block in", file);
   } else if (/^#+ .*Watugonnado/m.test(current)) {
     // Rules pasted by hand earlier. Replacing unmarked text could remove something the user wrote.
     todo.push(`Codex: ${file} already has a Watugonnado section without markers. Replace that section by hand with rules/AGENTS.md, ` +

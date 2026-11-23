@@ -107,6 +107,21 @@ test("install leaves a hand-pasted Codex section alone and says so", t => {
   assert.match(r.stdout, /already has a Watugonnado section without markers/);
 });
 
+test("install converts an older marked block and keeps the text around it", t => {
+  const home = freshHome(t, [".codex"]);
+  const before = "Answer truthfully.\n\n---\n\n";
+  const after = "\n## My other notes\n";
+  fs.writeFileSync(path.join(home, ".codex", "AGENTS.md"), before + "<!-- BEGIN Watugonnado -->\n# Watugonnado — old\nold rules\n<!-- END Watugonnado -->\n" + after);
+  const r = node(home, script("install.mjs"), "--home", home);
+  assert.equal(r.status, 0, r.stderr);
+  const got = fs.readFileSync(path.join(home, ".codex", "AGENTS.md"), "utf8");
+  assert.ok(got.startsWith(before), got.slice(0, 80));
+  assert.ok(got.endsWith(after));
+  assert.doesNotMatch(got, /old rules|BEGIN Watugonnado/);
+  assert.ok(got.includes(fs.readFileSync(path.join(root, "rules", "AGENTS.md"), "utf8").trim()));
+  assert.match(r.stdout, /replaced older marked rules block/);
+});
+
 test("a dry run writes nothing", t => {
   const home = freshHome(t);
   const r = node(home, script("install.mjs"), "--home", home, "--dry-run");
