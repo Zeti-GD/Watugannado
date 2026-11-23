@@ -10,7 +10,7 @@ description: >-
 
 Inspired by `pstack`'s `verify-and-ship` and `create-verification-skill`, `watugonnado-verify` enforces a strict engineering rule:
 
-> **Saying "it is done" or "it compiles" is never proof. A step is only verified when backed by observable, falsifiable `(실측)` / `(measured)` evidence.**
+> **Saying "it is done" or "it compiles" is never proof. A step is only verified when backed by observable, falsifiable `(measured)` evidence.**
 
 This phase carries **`(Mandatory: no skip)`** across every Watugonnado SpellDeck and cannot be bypassed with `skip:`.
 
@@ -37,7 +37,7 @@ Always select the highest-signal verification method applicable to the task, and
 ### Level 4 — Document, Epistemic Label & Artifact Completeness Audit
 - Cross-check every requirement from the user's prompt against the generated or modified files.
 - Verify that all referenced file paths exist, links are valid, encoding is intact, and no placeholder text (`TODO`, `...`) remains.
-- **Epistemic Promotion Check**: Confirm that no verifiable check was left as `(추측)` / `(guess)` or handed to the user when the agent could run it.
+- **Epistemic Promotion Check**: Confirm that no verifiable check was left as `(guess)` or handed to the user when the agent could run it.
 
 ---
 
@@ -51,7 +51,7 @@ If the target project or task does not have an existing test suite or verificati
    - **Check 2 — Failure / Fail-Fast Contract Check**: Does an intentional failure input trigger the expected immediate stop/block without silent fallback?
    - **Check 3 — Cross-Harness & Regression Check**: Are existing configurations (`CLAUDE.md`, `settings.json`, `config.toml`, existing `AGENTS.md` lines) intact?
    - **Check 4 — Clean Workspace Check**: Were any temporary scripts or unintended files left behind?
-3. **Execute & Record**: Run each check using read-only or non-destructive commands (without leaving temporary files behind) and record `(실측)` / `(measured)` outputs.
+3. **Execute & Record**: Run each check using read-only or non-destructive commands (without leaving temporary files behind) and record `(measured)` outputs.
 
 ---
 
@@ -65,25 +65,14 @@ Before marking verification complete:
 
 ## 4. Mandatory Proof Report Format
 
-When completing `Verify & Prove`, include a concise **Verification Proof Report** matching the reply language using `(실측)` / `(추론)` (or English `(measured)` / `(inferred)`), never leaving runnable checks as `(추측)` / `(guess)`:
+When completing `Verify & Prove`, include a concise **Verification Proof Report** matching the reply language using localized evidence labels, never leaving runnable checks as `(guess)`:
 
-```markdown
-### (검증 증거 보고)
-- **검증 수준**: Level 2 (훅·CLI 실행) + Level 3 (JSON·문법 검증)
-- **실행한 점검 및 증거**:
-  1. `<점검 1>`: `<실행 명령 또는 확인 내용>` -> `<관찰 출력 / 통과>` `(실측)`
-  2. `<점검 2>`: `<실행 명령 또는 확인 내용>` -> `<관찰 출력 / 통과>` `(실측)`
-- **클린 워크스페이스 확인**: `<임시 파일 0건 / 기존 설정 보존 확인>` `(실측)`
-- **판정**: `PASS`
-```
-
-*(English replies use `(Verification Proof Report)` and `(measured)` / `(inferred)`.)*
+Record the verification level, exact command or input, observed output, expected outcome, workspace check and verdict in the reply language.
 
 ### Handling Verification Failure (Action Fail-Fast, Backtracking & Autopilot Self-Repair)
 - If **any** verification check on the agent's own deliverable fails:
   - Set the current pass verdict to `FAIL`.
   - Keep `Verify & Prove` uncompleted (`Blocked` or `In progress`).
   - Do not silently ignore or skip the failed check, and never weaken the original acceptance criteria.
-  - **In `Step-by-Step` or `Continuous` mode**: Follow the **Two-Tier Guard** (Tier 1 immediate block on unapproved destructive commands, explicit `fail-fast` prompts, and state corruption; Tier 2 per-incident `N=3` self-correction that resets to `0` on success with no cumulative cap) or backtrack in `Step-by-Step` mode to get corrective approval.
-  - **In `Autopilot` mode**: Treat a 1st-pass `FAIL` as a self-repair trigger rather than a workflow stop. Record the failed check and the original acceptance criteria, mark the corrective implementation sub-step as `Revised` / `In progress` (or reassign the subagent while carrying over the unresolved incident failure count), fix the defect, and re-run `Verify & Prove` against the exact same acceptance criteria. Under the **Two-Tier Guard**, Tier 1 (unapproved destructive commands blocked pre-execution and halting if repeated `3` times or lacking a safe path, explicit `fail-fast` halting at `1/1`, and actual state corruption) applies immediately, while Tier 2 allows per-incident recovery up to `N=3` (1 initial failure + 2 failed recovery attempts without succeeding, resetting to `0` on success with no cumulative cap); halt as `Blocked` only on reaching `N=3` or triggering one of the 5 Hard-Stop Conditions.
+  - Follow the current session mode. Verify a repair against the original criteria. In Autopilot isolate a repeatedly failing operation and continue independent work. Preserve a worker stop and its evidence when the no-progress limit is reached.
 - **Audit vs. Target Verdict Separation**: For read-only audits or reviews whose goal is to detect defects in a target artifact, keep separate verdicts for the audit execution itself (`PASS` when audit checks ran accurately and left the workspace clean) and the target artifact's defect findings.

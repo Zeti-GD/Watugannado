@@ -20,6 +20,7 @@
 - [범용 즉시 중단(Universal Action Fail-Fast) 및 가드 훅](#범용-즉시-중단universal-action-fail-fast-및-가드-훅)
 - [증거 우선 검증 (`watugonnado-verify`)](#증거-우선-검증-watugonnado-verify)
 - [인식론적 응답 작성 규칙](#인식론적-응답-작성-규칙)
+- [설치](#설치)
 - [크로스 하네스 구조 및 파일 구성](#크로스-하네스-구조-및-파일-구성)
 
 ---
@@ -116,26 +117,20 @@ AI 코딩 에이전트는 종종 계획 단계를 건너뛰거나, 실패했거�
 
 ## 실행 모드: 단계별 승인(Step-by-Step) vs 연속 진행(Continuous) vs 자동 주행(Autopilot)
 
-- **`Step-by-Step` (기본 모드)**:
-  1. 먼저 읽기 전용 도구로 코드와 상태를 정찰합니다.
-  2. 현재 단계를 `진행 중`으로 표시한 전체 Todo 체크리스트를 제시합니다.
-  3. 수행할 구체적 행동과 예상 영향을 설명한 뒤, 상태를 변경하는 각 단계 전에 사용자의 명시적 승인을 기다립니다.
-- **`Continuous` (선택 모드)**:
-  - 사용자가 *"연속 진행"*, *"끝까지 해줘"*, *"run continuously"*, *"auto"* 등을 요청하면 활성화됩니다.
-  - 헤더를 `Mode: Continuous`로 전환하고 각 단계 전환마다 갱신된 체크리스트를 출력하면서 순차 실행합니다.
-  - `차단됨(Blocked)` 상태, 역추적(Backtracking) 필요 상황, 또는 범위를 벗어난 파괴적 작업이 발생했을 때만 멈춥니다.
-- **`Autopilot` (에이전트 간 자동 주행 모드)**:
-  - 에이전트끼리 협업(서브에이전트 위임, 멀티 에이전트 워크플로, 스웜, 피어 터미널)하거나 사용자가 *"자동 주행"*, *"오토파일럿"*, *"autopilot"*, *"에이전트끼리"* 등을 요청하면 활성화됩니다.
-  - **자율 복구(멈추지 않음)**: 복구 가능한 도구·빌드·테스트 실패, 전제 오류로 인한 백트래킹(`Revised`), 단일 서브에이전트 실패, 검증(`Verify & Prove`) 1차 `FAIL`에서는 멈추지 않고 자가 수정(Self-Heal) 및 재할당 후 원래 합격 기준으로 재검증합니다.
-  - **개별 동작 차단과 전체 중단 분리**: 미승인 위험 동작 하나만 실행 전에 막고 승인된 안전한 우회 경로가 있으면 계속 진행하며, 사용자의 직접 중단·취소 지시는 모든 규칙보다 우선합니다.
-  - **5대 하드 스톱 사유** (이 조건과 사용자 직접 취소 외에는 멈추지 않음):
-    1. **범위 밖·미승인 파괴적 작업**: 지정 폴더 외부 수정·삭제 또는 내부라도 사용자 작업을 지우는 파괴적 변경(`git reset --hard`, `git push --force` 등)에 안전한 대체 경로가 없을 때(외부 변경 타임아웃 시 반영 여부 먼저 확인).
-    2. **보안·자격증명·권한 경계**: 시크릿 노출 및 인증·샌드박스 우회는 첫 시도 전 즉시 차단하고, 권한 부족은 승인된 대체 인증 수단으로 해결 불가해 사람의 승인만 남았을 때 멈춥니다(시크릿 원문 요청·기록 금지).
-    3. **무한 루프·교착 서킷 브레이커 (회당 `N=3`)**: 동일 필수 단계·행동에서 성공하지 못한 채 회당 `N=3`회(초기 실패 1회 + 복구 실패 2회) 실패가 반복된 경우(성공 시 카운트 `0`으로 초기화되며 누적 상한 없음, 미해결 카운트는 하위 에이전트 재할당·`Revised` 시에도 승계), 또는 취소·재배정으로 풀 수 없는 순환 대기가 확인된 경우 멈춥니다.
-    4. **핵심 목표 모순·필수 원본 부재**: 대체 불가능한 필수 원본이 범위 내에 없거나 요구사항 충돌로 합격 기준이 뒤집혀 사용자의 결정을 대신해야 할 때 멈춥니다.
-    5. **감사 추적·세션 상태 손상**: 일시적 락 경합(대기 후 재확인)과 달리 최신 상태·쓰기 소유권·중단 마커 유효성을 확인할 수 없는 실제 손상(`stateCorrupted` 등) 시 모든 에이전트의 변경을 멈춥니다.
+훅은 저장된 세션 모드를 어시스턴트에게 알려 줍니다. 사람이 시작한 대화는 Step-by-Step 으로 시작합니다. 모드를 바꾸려면 Continuous 를 직접 요청해야 합니다. 다른 에이전트의 메시지, 위임, 재개는 사람 세션의 모드를 바꾸지 않습니다.
 
----
+검증된 새 작업자 세션은 Autopilot 으로 시작합니다. 같은 작업이 반복해서 실패하면 그 작업만 멈추고, 상관없는 작업은 계속합니다. 인계, 보고, 복구 명령은 [워크플로 규칙](rules/AGENTS.md)에 있습니다.
+
+**에이전트에게 일을 넘기는 방법.** 세션은 첫 메시지에 검증된 할당이 들어 있을 때만 Autopilot 이 됩니다. `/clear` 로 비운 터미널도 같습니다. 판단 근거는 메시지 모양이 아니라 보내는 쪽이 디스크에 남긴 영수증입니다. 그래서 봉투가 바뀌거나, 줄바꿈이 공백으로 바뀌거나, 한글이 자모로 풀려서 도착해도 일치로 봅니다. 증명할 수 없는 것은 모두 Step-by-Step 으로 남고, 받는 쪽은 그 이유를 영수증 옆에 기록합니다.
+
+| 보내는 쪽 | 방법 | 보내는 쪽이 읽을 수 있는 결과 |
+| :--- | :--- | :--- |
+| Herdr 에이전트 터미널 | `node hooks/handoff.mjs assign <주소 또는 이름> --file task.md` | 판정을 출력합니다. `accepted`, `not accepted (<이유>)`, `not yet acknowledged` 중 하나입니다. 받는 쪽 입력 칸에 작업이 그대로 남아 있을 때만 Enter 를 한 번 누릅니다. |
+| Herdr 부모 터미널에서 자식으로 | 글자 그대로의 `hc send` (따옴표로 감싼 본문이나 PowerShell here-string) | guard 가 등록합니다. 셸이 만든 본문이면 대신 경고를 보냅니다. |
+| Herdr 밖의 새 프로세스 | `node hooks/handoff.mjs token --file task.md` 를 실행하고, 출력된 `WATUGONNADO_ASSIGNMENT=<id>` 와 같은 작업으로 프로세스를 시작합니다 | `node hooks/handoff.mjs status <id>` |
+| 그 밖의 경우 | 직접 치거나 붙여 넣은 글 | 사람으로 봅니다. Step-by-Step 입니다. |
+
+자주 나오는 이유는 `not-first-message`(받는 쪽을 비우고 다시 보냄), `expired`, `body-mismatch`, `mixed-with-typed-text`, `already-claimed` 입니다. Autopilot 세션에서도 사람이 `Step-by-Step` 이나 `fail-fast` 를 치면 더 엄격한 쪽으로 바뀝니다. `Continuous` 는 그 세션에서 무시합니다.
 
 ## 2계층 가드(Two-Tier Guard) 및 회당 `N=3` 서킷 브레이커
 
@@ -182,6 +177,34 @@ Watugonnado는 규칙 문서([`rules/AGENTS.md`](./rules/AGENTS.md))와 런타�
 
 ---
 
+## 설치
+
+**필요한 것.** `PATH` 에 Node.js 18 이상이 있어야 합니다(개발과 시험은 Node 24 에서 했습니다). Herdr(`hc`)는 선택 사항입니다. 터미널 사이에 일을 넘길 때만 필요합니다.
+
+1. 이 폴더를 원하는 위치에 클론하거나 내려받습니다.
+2. `node scripts/install.mjs` 를 실행합니다. 계획만 먼저 보려면 `--dry-run` 을 붙입니다. 스크립트는 다음을 합니다.
+   - 플러그인을 `~/.agents/plugins/Watugonnado` 에 복사하고, 그곳의 로컬 마켓플레이스에 등록합니다.
+   - Antigravity 플러그인 폴더(`~/.gemini/config/plugins/Watugonnado`)에 복사합니다.
+   - Claude Code 나 Codex 가 이미 캐시해 둔 사본을 갱신합니다.
+   - 항상 적용되는 규칙을 설치합니다. `~/.claude/rules/watugonnado.md` 와 `~/.codex/AGENTS.md` 안의 표식 블록입니다.
+
+   파일을 지우지 않고, 자기 블록 밖의 글은 고치지 않습니다.
+3. 호스트마다 마무리합니다. 스크립트가 실제 경로를 넣어 이 단계를 출력합니다.
+
+| 호스트 | 처음 설치할 때 | 갱신할 때마다 |
+| :--- | :--- | :--- |
+| Claude Code | `/plugin marketplace add ~/.agents/plugins` 다음에 `/plugin install Watugonnado@local-agents` | 세션을 다시 시작 |
+| Codex | `~/.codex/config.toml` 에 `[marketplaces.local-agents]`(`source_type = "local"`, `source = '<home>/.agents/plugins'`)와 `[plugins."Watugonnado@local-agents"]`(`enabled = true`)를 추가 | `/hooks` 에서 훅을 승인. Codex 는 플러그인 파일이 바뀔 때마다 다시 묻습니다 |
+| Antigravity | 새 대화를 시작 | 새 대화를 시작 |
+
+4. `node scripts/doctor.mjs` 로 설치를 확인합니다. 호스트와 같은 방식으로 훅을 띄우고, 실행 명령, 위험한 명령 차단, 검증된 할당, 규칙 항목마다 `PASS` 나 `FAIL` 을 출력합니다.
+
+시험은 `node --test "tests/*.test.mjs"` 로 돌립니다(Node 22 이상).
+
+훅 실행 명령은 마켓플레이스 이름과 버전 폴더가 무엇이든 플러그인을 찾습니다. 그래서 마켓플레이스 이름을 바꾸거나 버전을 올려도 훅이 깨지지 않습니다. `scripts/build-hooks.mjs` 의 실행 명령을 고친 뒤에는 `node scripts/build-hooks.mjs` 로 `hooks/hooks.json` 을 다시 만듭니다.
+
+---
+
 ## 크로스 하네스 구조 및 파일 구성
 
 | 호스트 하네스 | 매니페스트 / 규칙 | 네이티브 Todo 동기화 | Fail-Fast 훅 이벤트 |
@@ -200,7 +223,9 @@ Watugonnado/
 │   └── plugin.json                 # Codex 플러그인 매니페스트 및 UI 메타데이터
 ├── hooks/
 │   ├── hooks.json                  # Claude Code · Codex 훅 설정
-│   └── watugonnado-guard.mjs       # 크로스 하네스 Fail-Fast 가드 스크립트 (Node.js)
+│   ├── watugonnado-guard.mjs       # 크로스 하네스 Fail-Fast 가드 스크립트 (Node.js)
+│   ├── session-policy.mjs          # 세션 출처와 모드 판정
+│   └── handoff.mjs                 # 인계 영수증과 assign / report / token / status 명령
 ├── rules/
 │   └── AGENTS.md                   # 워크플로, 감사 추적, Fail-Fast, 응답 규칙 정의
 ├── skills/
@@ -208,6 +233,11 @@ Watugonnado/
 │   │   └── SKILL.md                # 메인 스펠덱 라우터 및 영구 Todo 워크플로 스킬
 │   └── watugonnado-verify/
 │       └── SKILL.md                # 필수 4단계 증거 우선 검증 스킬
+├── scripts/
+│   ├── install.mjs                 # 세 호스트용 설치 스크립트
+│   ├── doctor.mjs                  # 설치 확인
+│   └── build-hooks.mjs             # 실행 명령을 hooks/hooks.json 에 기록
+├── tests/                          # node --test 시험
 ├── hooks.json                      # Antigravity 훅 설정
 ├── plugin.json                     # 루트 플러그인 식별자
 ├── README.md                       # 영어 문서

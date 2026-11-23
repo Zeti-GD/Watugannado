@@ -20,6 +20,7 @@
 - [Universal Action Fail-Fast とガードフック](#universal-action-fail-fast-とガードフック)
 - [証拠優先の検証 (`watugonnado-verify`)](#証拠優先の検証-watugonnado-verify)
 - [認識論的レポート規則](#認識論的レポート規則)
+- [インストール](#インストール)
 - [クロスハーネス構成とファイル一覧](#クロスハーネス構成とファイル一覧)
 
 ---
@@ -116,26 +117,20 @@ AI コーディングエージェントは、計画を飛ばしたり、失敗�
 
 ## 実行モード: Step-by-Step と Continuous と Autopilot
 
-- **`Step-by-Step`（デフォルト）**:
-  1. まず読み取り専用の偵察を行います。
-  2. 現在のステップを `In progress` とした完全な Todo チェックリストを提示します。
-  3. 予定している具体的な操作と影響範囲を説明し、状態を変更する各ステップの前にユーザーの明示的な承認を待ちます。
-- **`Continuous`（オプトイン）**:
-  - ユーザーが *"run continuously"*、*"auto"*、*"연속 진행"*、*"끝까지 해줘"* などを指示すると有効になります。
-  - ヘッダーを `Mode: Continuous` に切り替え、フェーズ遷移ごとに更新したチェックリストを表示しながら順次実行します。
-  - `Blocked` の発生、バックトラックが必要な状況、またはスコープ外の破壊的操作に直面した場合のみ停止します。
-- **`Autopilot`（エージェント間協調 / オプトイン）**:
-  - エージェント同士の協調作業（サブエージェント委譲、マルチエージェントワークフロー、スワーム、ピアターミナル）またはユーザーの *"autopilot"*、*"agent-to-agent"*、*"자동 주행"*、*"오토파일럿"*、*"에이전트끼리"* 指示で有効になります。
-  - **範囲内の自己修復（停止しない）**: 回復可能なツール/ビルド/テスト失敗、`Revised` による自己バックトラック、単一サブエージェント失敗（失敗回数を引き継いで再割り当て）、`Verify & Prove` の初回 `FAIL` では停止せず、元の合格基準のまま修正・再検証します。
-  - **操作単位の遮断と全体停止の分離**: 未承認の危険操作のみ実行前に遮断し、安全な認可済み代替経路があれば継続します。ユーザーからの直接停止・中止指示は最優先です。
-  - **5 つのハードストップ条件**:
-    1. **スコープ外・未承認の破壊的操作**: 指定範囲外の変更や、安全な代替経路がない範囲内の破壊的操作（`git reset --hard`、`git push --force` 等。外部変更のタイムアウト時は反映確認を優先）。
-    2. **セキュリティ・認証情報・権限境界**: シークレット露出や認証/サンドボックス回避は初回試行前に遮断し、権限不足は認可済み手段で解決できず人間の承認のみが残った場合に停止（生シークレットの要求・記録は禁止）。
-    3. **無限ループ・デッドロック遮断器（事象あたり `N=3`）**: 同一必須ステップ・操作で成功しないまま事象あたり `N=3` 回失敗（初回 1 回 + 修復失敗 2 回、または新しい仮説がない場合。成功時は `0` にリセットされ累積上限なし、未解決回数は再割り当て・`Revised` でも引継ぎ）、あるいは解消不能な循環待機デッドロック時に停止。
-    4. **核心目標の矛盾・代替不能な必須原本の欠如**: 範囲探索後も代替不能な必須ソースが欠如しているか、要件衝突により合格基準が反転してユーザー判断を代行せざるを得ない場合に停止。
-    5. **監査証跡・共有セッション状態の破損**: 一時的なロック競合（待機再確認）と、最新状態・書き込み権限・中断マーカー有効性を判定できない実破損（`stateCorrupted` 等）を分離し、実破損時は共有する全エージェントの変更を停止（ロック強制削除は禁止）。
+フックは保存されたセッションモードをアシスタントに伝えます。人が始めた会話は Step-by-Step で始まります。モードを変えるには Continuous を明示的に依頼します。他のエージェントからのメッセージ、委任、再開では、人のセッションのモードは変わりません。
 
----
+検証済みの新しいワーカーセッションは Autopilot で始まります。失敗が繰り返された操作は一時停止され、独立した作業は続行されます。引き渡し・報告・復旧のコマンドは[ワークフロー規則](rules/AGENTS.md)を参照してください。
+
+**エージェントへの作業の引き渡し。** セッションが Autopilot に入るのは、最初のプロンプトに検証済みの割り当てが含まれている場合だけです。`/clear` で空にしたターミナルも同じです。証拠はメッセージの形ではなく、送信側がディスクに書いた受領記録です。そのため、エンベロープの変化、改行が空白に変わった場合、分解されたハングルでも一致します。証明できないものはすべて Step-by-Step のままとなり、受信側はその理由を受領記録の隣に残します。
+
+| 送信者 | 方法 | 送信側が読める結果 |
+| :--- | :--- | :--- |
+| Herdr のエージェントターミナル | `node hooks/handoff.mjs assign <アドレスまたは名前> --file task.md` | 判定を表示します。`accepted`、`not accepted (<理由>)`、`not yet acknowledged` のいずれかです。受信側の入力欄にタスクが残っている場合に限り、Enter を一度だけ押します。 |
+| Herdr の親から子へ | リテラルの `hc send`（引用符で囲んだ本文または PowerShell のヒアストリング） | ガードが登録します。シェルが組み立てた本文には警告を出します。 |
+| Herdr 外の新しいプロセス | `node hooks/handoff.mjs token --file task.md` を実行し、表示された `WATUGONNADO_ASSIGNMENT=<id>` と同じタスクでプロセスを起動します | `node hooks/handoff.mjs status <id>` |
+| それ以外 | 入力または貼り付けたテキスト | 人として扱い、Step-by-Step になります。 |
+
+主な理由は `not-first-message`（受信側をクリアして再送）、`expired`、`body-mismatch`、`mixed-with-typed-text`、`already-claimed` です。Autopilot セッションでも、人が `Step-by-Step` または `fail-fast` と入力すれば、より厳しいモードにできます。`Continuous` はそこでは無視されます。
 
 ## 2 階層ガード（Two-Tier Guard）と事象あたり `N=3` サーキットブレーカー
 
@@ -182,6 +177,34 @@ Watugonnado は、ルール定義（[`rules/AGENTS.md`](./rules/AGENTS.md)）と
 
 ---
 
+## インストール
+
+**必要なもの。** `PATH` 上の Node.js 18 以降（開発とテストは Node 24 で行いました）。Herdr（`hc`）は任意です。ターミナル間で作業を引き渡す場合にだけ必要です。
+
+1. このフォルダを任意の場所にクローンまたはダウンロードします。
+2. `node scripts/install.mjs` を実行します。先に計画だけ見たい場合は `--dry-run` を付けます。スクリプトは次のことを行います。
+   - プラグインを `~/.agents/plugins/Watugonnado` にコピーし、そこのローカルマーケットプレイスに登録します。
+   - Antigravity のプラグインフォルダ（`~/.gemini/config/plugins/Watugonnado`）にコピーします。
+   - Claude Code や Codex がすでにキャッシュしているコピーを更新します。
+   - 常時適用の規則を入れます。`~/.claude/rules/watugonnado.md` と、`~/.codex/AGENTS.md` 内の目印付きブロックです。
+
+   ファイルを削除することはなく、自分のブロックの外の文章も変更しません。
+3. 各ホストで仕上げます。スクリプトが実際のパスを使って手順を表示します。
+
+| ホスト | 初回インストール | 更新のたびに |
+| :--- | :--- | :--- |
+| Claude Code | `/plugin marketplace add ~/.agents/plugins` の後に `/plugin install Watugonnado@local-agents` | セッションを再起動 |
+| Codex | `~/.codex/config.toml` に `[marketplaces.local-agents]`（`source_type = "local"`、`source = '<home>/.agents/plugins'`）と `[plugins."Watugonnado@local-agents"]`（`enabled = true`）を追加 | `/hooks` でフックを承認。Codex はプラグインのファイルが変わるたびに再度確認します |
+| Antigravity | 新しい会話を開始 | 新しい会話を開始 |
+
+4. `node scripts/doctor.mjs` でインストールを確認します。ホストと同じ方法でフックを実行し、ランチャー、破壊的コマンドの遮断、検証済みの割り当て、規則について `PASS` または `FAIL` を表示します。
+
+テストは `node --test "tests/*.test.mjs"` で実行します（Node 22 以降）。
+
+フックのランチャーは、マーケットプレイス名やバージョンフォルダが何であってもプラグインを見つけます。そのため、マーケットプレイス名の変更やバージョンの引き上げでフックが壊れることはありません。`scripts/build-hooks.mjs` のランチャーを編集した後は、`node scripts/build-hooks.mjs` を実行して `hooks/hooks.json` を書き直してください。
+
+---
+
 ## クロスハーネス構成とファイル一覧
 
 | ホストハーネス | マニフェスト / ルール | ネイティブ Todo 同期 | Fail-Fast フックイベント |
@@ -200,7 +223,9 @@ Watugonnado/
 │   └── plugin.json                 # Codex プラグインマニフェストおよび UI メタデータ
 ├── hooks/
 │   ├── hooks.json                  # Claude Code・Codex 用フック定義
-│   └── watugonnado-guard.mjs       # クロスハーネス Fail-Fast ガードスクリプト (Node.js)
+│   ├── watugonnado-guard.mjs       # クロスハーネス Fail-Fast ガードスクリプト (Node.js)
+│   ├── session-policy.mjs          # セッションの起点とモードの判定
+│   └── handoff.mjs                 # 引き渡しの受領記録と assign / report / token / status CLI
 ├── rules/
 │   └── AGENTS.md                   # ワークフロー・監査証跡・Fail-Fast・応答規則
 ├── skills/
@@ -208,6 +233,11 @@ Watugonnado/
 │   │   └── SKILL.md                # メインスペルデッキルーターおよび永続 Todo スキル
 │   └── watugonnado-verify/
 │       └── SKILL.md                # 必須 4 段階証拠優先検証スキル
+├── scripts/
+│   ├── install.mjs                 # 3 ホスト向けインストーラー
+│   ├── doctor.mjs                  # インストール確認
+│   └── build-hooks.mjs             # ランチャーを hooks/hooks.json に書き込む
+├── tests/                          # node --test のテスト群
 ├── hooks.json                      # Antigravity 用フック定義
 ├── plugin.json                     # ルートプラグイン識別子
 ├── README.md                       # 英語ドキュメント

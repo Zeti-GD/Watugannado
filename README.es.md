@@ -20,6 +20,7 @@ Inspirado en la disciplina de ingeniería de `pstack`, **Watugonnado** (`v1.0.0`
 - [Universal Action Fail-Fast y hook de guardia](#universal-action-fail-fast-y-hook-de-guardia)
 - [Verificación basada en evidencias (`watugonnado-verify`)](#verificación-basada-en-evidencias-watugonnado-verify)
 - [Reglas epistémicas de respuesta](#reglas-epistémicas-de-respuesta)
+- [Instalación](#instalación)
 - [Arquitectura multiplataforma y estructura de archivos](#arquitectura-multiplataforma-y-estructura-de-archivos)
 
 ---
@@ -116,26 +117,20 @@ Si nueva evidencia vuelve necesario un paso marcado como `Skipped` o `Cancelled`
 
 ## Modos de ejecución: Step-by-Step, Continuous y Autopilot
 
-- **`Step-by-Step` (Predeterminado)**:
-  1. Realiza primero un reconocimiento de solo lectura.
-  2. Presenta la lista Todo completa con el paso actual en `In progress`.
-  3. Explica las acciones planeadas y su impacto, y espera aprobación explícita del usuario antes de cada paso que modifique el estado.
-- **`Continuous` (Opcional)**:
-  - Se activa cuando el usuario solicita *"run continuously"*, *"auto"*, *"연속 진행"* o *"끝까지 해줘"*.
-  - Cambia el encabezado a `Mode: Continuous` y avanza secuencialmente actualizando la lista en cada transición.
-  - Solo se detiene ante `Blocked`, retrocesos (backtracking) o acciones destructivas fuera del alcance.
-- **`Autopilot` (Entre agentes / Opcional)**:
-  - Se activa cuando colaboran múltiples agentes (subagentes, flujos multiagente, swarm o terminales pares) o cuando el usuario solicita *"autopilot"*, *"agent-to-agent"*, *"자동 주행"*, *"오토파일럿"* o *"에이전트끼리"*.
-  - **Autorreparación acotada (no se detiene)**: Continúa ante fallos recuperables de herramientas/compilación/pruebas, revisiones de plan (`Revised`), fallos de un subagente (reasigna conservando el contador) y un primer `FAIL` en `Verify & Prove` (corrige y reverifica con los mismos criterios).
-  - **Bloqueo de acción vs. parada total**: Bloquea acciones peligrosas antes de ejecutarlas y prosigue por una ruta segura autorizada si existe; las órdenes directas de parada/cancelación del usuario prevalecen sobre todo.
-  - **5 condiciones de parada estricta (Hard-Stop)**:
-    1. **Acción destructiva fuera de alcance o no aprobada**: Cambios fuera del alcance designado o acciones destructivas internas (`git reset --hard`, `git push --force`, etc.) sin alternativa segura (ante timeout externo, inspeccionar resultado primero).
-    2. **Frontera de seguridad, credenciales y permisos**: Bloquea exposición de secretos o evasión de sandbox/autenticación antes del primer intento; detiene por falta de permisos solo cuando únicamente falta aprobación humana (sin pedir ni registrar secretos).
-    3. **Disyuntor de bucles infinitos y deadlocks (`N=3` por incidente)**: Detiene tras `N=3` fallos sin éxito en un mismo incidente de un paso obligatorio (1 inicial + 2 recuperaciones fallidas, o antes sin nueva hipótesis; se reinicia a `0` al tener éxito sin límite acumulativo y se hereda entre reasignaciones y `Revised`), o ante interbloqueos circulares irresolubles.
-    4. **Contradicción del objetivo o falta de fuente obligatoria**: Detiene cuando continuar obligaría a sustituir una decisión central del usuario por falta de una fuente insustituible o por requisitos que invierten los criterios de aceptación.
-    5. **Corrupción del historial o estado de sesión compartido**: Distingue la contención transitoria de bloqueo (esperar y reintentar) de la corrupción real (`stateCorrupted`, pérdida de propiedad del bloqueo), deteniendo mutaciones en todos los agentes compartidos sin borrar bloqueos por la fuerza.
+El hook comunica al asistente el modo de sesión guardado. Las conversaciones iniciadas por una persona empiezan en Step-by-Step. Para cambiar de modo hay que pedir Continuous de forma explícita. Un mensaje de otro agente, una delegación o una reanudación no cambian el modo de una sesión humana.
 
----
+Las sesiones de trabajo nuevas y verificadas empiezan en Autopilot. Una operación que falla repetidamente se suspende y el trabajo independiente continúa. Consulta las [reglas del flujo](rules/AGENTS.md) para los comandos de traspaso, informe y recuperación.
+
+**Pasar trabajo a un agente.** Una sesión entra en Autopilot solo cuando su primer mensaje lleva una asignación verificada. Esto incluye una terminal vaciada con `/clear`. La prueba es un recibo en disco escrito por quien envía, no la forma del mensaje. Por eso siguen coincidiendo un sobre modificado, un salto de línea convertido en espacio o el hangul descompuesto. Todo lo que no se puede probar queda en Step-by-Step, y quien recibe anota el motivo junto al recibo.
+
+| Quién envía | Cómo | Resultado que puede leer quien envía |
+| :--- | :--- | :--- |
+| Terminal de agente en Herdr | `node hooks/handoff.mjs assign <dirección o nombre> --file task.md` | Muestra el veredicto: `accepted`, `not accepted (<motivo>)` o `not yet acknowledged`. Pulsa Enter una sola vez, y solo si la tarea sigue esperando en la entrada del receptor. |
+| Terminal padre de Herdr a su hija | Un `hc send` literal (texto entre comillas o here-string de PowerShell) | El guardián lo registra. Un mensaje construido por la shell recibe un aviso. |
+| Un proceso nuevo fuera de Herdr | `node hooks/handoff.mjs token --file task.md`, y luego iniciarlo con el `WATUGONNADO_ASSIGNMENT=<id>` impreso y la misma tarea | `node hooks/handoff.mjs status <id>` |
+| Cualquier otro caso | Texto tecleado o pegado | Se trata como una persona. Step-by-Step. |
+
+Los motivos habituales son `not-first-message` (vacía el receptor y vuelve a enviar), `expired`, `body-mismatch`, `mixed-with-typed-text` y `already-claimed`. En una sesión Autopilot una persona todavía puede escribir `Step-by-Step` o `fail-fast` para hacerla más estricta. Allí `Continuous` se ignora.
 
 ## Guardia de 2 niveles (Two-Tier Guard) y disyuntor `N=3` por incidente
 
@@ -182,6 +177,34 @@ Cada turno de conversación cumple cuatro reglas estrictas de redacción:
 
 ---
 
+## Instalación
+
+**Requisitos.** Node.js 18 o superior en el `PATH` (desarrollado y probado con Node 24). Herdr (`hc`) es opcional. Solo hace falta para pasar trabajo entre terminales.
+
+1. Clona o descarga esta carpeta en cualquier lugar.
+2. Ejecuta `node scripts/install.mjs`. Añade `--dry-run` para ver primero el plan. El script
+   - copia el plugin en `~/.agents/plugins/Watugonnado` y lo registra en el marketplace local de esa carpeta,
+   - lo copia en la carpeta de plugins de Antigravity (`~/.gemini/config/plugins/Watugonnado`),
+   - actualiza las copias que Claude Code o Codex ya tenían en caché,
+   - instala las reglas permanentes: `~/.claude/rules/watugonnado.md` y un bloque marcado en `~/.codex/AGENTS.md`.
+
+   Nunca borra un archivo ni modifica texto fuera de su propio bloque.
+3. Termina en cada host. El script imprime estos pasos con tus rutas reales.
+
+| Host | Primera instalación | Después de cada actualización |
+| :--- | :--- | :--- |
+| Claude Code | `/plugin marketplace add ~/.agents/plugins` y después `/plugin install Watugonnado@local-agents` | Reinicia la sesión |
+| Codex | Añade `[marketplaces.local-agents]` (`source_type = "local"`, `source = '<home>/.agents/plugins'`) y `[plugins."Watugonnado@local-agents"]` (`enabled = true`) en `~/.codex/config.toml` | Aprueba los hooks en `/hooks`. Codex vuelve a preguntar cada vez que cambia un archivo del plugin |
+| Antigravity | Inicia una conversación nueva | Inicia una conversación nueva |
+
+4. Comprueba la instalación con `node scripts/doctor.mjs`. Ejecuta los hooks igual que los hosts y muestra `PASS` o `FAIL` para el lanzador, el bloqueo de un comando destructivo, una asignación verificada y las reglas.
+
+Ejecuta las pruebas con `node --test "tests/*.test.mjs"` (Node 22 o superior).
+
+El lanzador de los hooks encuentra el plugin con cualquier nombre de marketplace y cualquier carpeta de versión. Por eso cambiar el nombre del marketplace o subir la versión no rompe los hooks. Después de editar el lanzador en `scripts/build-hooks.mjs`, ejecuta `node scripts/build-hooks.mjs` para reescribir `hooks/hooks.json`.
+
+---
+
 ## Arquitectura multiplataforma y estructura de archivos
 
 | Plataforma | Manifiesto / Reglas | Sincronización Todo nativa | Eventos de hook Fail-Fast |
@@ -200,7 +223,9 @@ Watugonnado/
 │   └── plugin.json                 # Manifiesto y metadatos UI para Codex
 ├── hooks/
 │   ├── hooks.json                  # Definición de hooks para Claude Code y Codex
-│   └── watugonnado-guard.mjs       # Script guardia Fail-Fast multiplataforma (Node.js)
+│   ├── watugonnado-guard.mjs       # Script guardia Fail-Fast multiplataforma (Node.js)
+│   ├── session-policy.mjs          # Origen de la sesión y decisión del modo
+│   └── handoff.mjs                 # Recibos de traspaso y la CLI assign / report / token / status
 ├── rules/
 │   └── AGENTS.md                   # Reglas de flujo, auditoría, Fail-Fast y redacción
 ├── skills/
@@ -208,6 +233,11 @@ Watugonnado/
 │   │   └── SKILL.md                # Habilidad principal de enrutador de SpellDecks y flujo Todo
 │   └── watugonnado-verify/
 │       └── SKILL.md                # Habilidad obligatoria de verificación en 4 niveles
+├── scripts/
+│   ├── install.mjs                 # Instalador para los tres hosts
+│   ├── doctor.mjs                  # Comprobación de la instalación
+│   └── build-hooks.mjs             # Escribe el lanzador en hooks/hooks.json
+├── tests/                          # Pruebas de node --test
 ├── hooks.json                      # Definición de hooks para Antigravity
 ├── plugin.json                     # Identificador raíz del plugin
 ├── README.md                       # Documentación en inglés

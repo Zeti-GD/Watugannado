@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { applyPrompt, contextOutput } from "./session-policy.mjs";
+import { notifyBlocked, registerParentSend, takePendingSendWarnings, takeSendWarning } from "./handoff.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,25 +9,10 @@ import path from "node:path";
 const SHELL_TOOL_RE =
   /^(run_command|exec_command|shell|shell_command|local_shell|bash|powershell|cmd|terminal)$/i;
 
-const FAIL_FAST_PROMPT_RE =
-  /실패\s*(시|하면|할\s*때).*(중단|멈춰|정지|스톱)|안\s*되면.*(멈춰|중단|정지)|fail[- ]?fast|stop\s+on\s+fail(?:ure)?/i;
-
-const NEGATED_FAIL_FAST_RE =
-  /\b(?:do\s+not|don't|never|not|no|disable|without|turn\s+off|skip|ignore)\s+(?:stop\s+on\s+fail(?:ure)?|fail[- ]?fast)\b|(?:실패\s*(?:시|하면|해도)|안\s*돼도).*(?:중단|멈추|정지|스톱)\s*(?:하지\s*마|마|말|않|비활성화|꺼|끄|해제)|(?:fail[- ]?fast|즉시\s*중단)\s*(?:비활성화|해제|꺼|끄고)/i;
-
-const AUTOPILOT_PROMPT_RE =
-  /자동\s*주행|오토\s*파일럿|에이전트\s*끼리|\bautopilot(?:\s+mode)?\b|\bagent[- ]to[- ]agent\b/i;
-
-const NEGATED_AUTOPILOT_RE =
-  /\b(?:do\s+not|don't|never|not|no|disable|without|turn\s+off|exit|stop)\s+autopilot\b|(?:자동\s*주행|오토\s*파일럿)\s*(?:하지\s*마|마|말|않|비활성화|꺼|끄|해제|중단|종료)/i;
-
 const DESTRUCTIVE_CMD_RE =
   /\bgit\s+reset\s+--hard\b|\bgit\s+push\b[^\r\n;|&]*\s(?:--force(?:-with-lease)?|-f)(?=$|\s)|\bgit\s+clean\b[^\r\n;|&]*-[a-zA-Z]*f|\bgit\s+checkout\s+--\s+\.(?=$|\s)|\bgit\s+restore\b(?![^\r\n;|&]*--staged)[^\r\n;|&]*\s\.(?=$|\s)|\brm\s+(?:-(?:[a-zA-Z]*r[a-zA-Z]*f|[a-zA-Z]*f[a-zA-Z]*r)|(?:-[a-zA-Z]*r|--recursive)\s+(?:-[a-zA-Z]*f|--force)|(?:-[a-zA-Z]*f|--force)\s+(?:-[a-zA-Z]*r|--recursive))\b|(?:\bRemove-Item|\bri|\bdel|\berase|\brd|\brmdir)\b[^\r\n;|&]*-(?:Recurse|r)\b|\bFormat-Volume\b|\bmkfs(?:\.[a-zA-Z0-9]+)?\b|\bdd\s+if=/i;
 
 const DESTRUCTIVE_CMD_CASE_RE = /\bgit\s+branch\s+-D(?=$|\s)/;
-
-const AGENT_COLLAB_TOOL_RE = /^(?:invoke_subagent|run_workflow|swarm|send_message|Agent)$/i;
-const READ_ONLY_PROBE_TOOL_RE = /^(?:read_file|read|grep|grep_search|glob|find_by_name|list_dir|view_file|view_file_outline|view_code_item)$/i;
 
 const PER_INCIDENT_FAILURE_LIMIT = 3;
 
@@ -286,10 +273,12 @@ function writeEmergencyAbort(abortFile, abortObj) {
 function defaultState() {
   return {
     failFastRequested: false,
-    autopilotRequested: false,
-    consecutiveFailures: 0,
+    origin: "",
+    mode: "Step-by-Step",
+    assignment: null,
+    suspended: {},
+    workerFailures: {},
     inheritedFailures: 0,
-    inheritedClearedBuckets: [],
     failureCountsBySig: {},
     seenToolIds: [],
     activePromptToolKeys: [],
@@ -297,7 +286,9 @@ function defaultState() {
     lang: "ko",
     promptHash: "",
     retiredPromptHashes: [],
+    userStep: -1,
     activeTurnId: "",
+    turnPromptHashes: [],
     lastObservedTurnId: "",
     retiredTurnIds: [],
     promptSeq: 0,
@@ -317,12 +308,14 @@ function parseStateSnapshot(raw) {
   }
   return {
     failFastRequested: Boolean(parsed.failFastRequested),
-    autopilotRequested: Boolean(parsed.autopilotRequested),
-    consecutiveFailures: Number(parsed.consecutiveFailures) || 0,
+    origin: ["agent", "human", "unknown"].includes(parsed.origin) ? parsed.origin :
+      parsed.origin === "" && !parsed.promptSeq ? "" : "unknown",
+    mode: parsed.origin === "agent" && parsed.mode === "Autopilot" ? "Autopilot" :
+      parsed.mode === "Continuous" && parsed.origin !== "agent" ? "Continuous" : "Step-by-Step",
+    assignment: parsed.assignment || null,
+    suspended: parsed.suspended || {},
+    workerFailures: parsed.workerFailures || {},
     inheritedFailures: Number(parsed.inheritedFailures) || 0,
-    inheritedClearedBuckets: Array.isArray(parsed.inheritedClearedBuckets)
-      ? parsed.inheritedClearedBuckets
-      : [],
     failureCountsBySig:
       parsed.failureCountsBySig &&
       typeof parsed.failureCountsBySig === "object" &&
@@ -334,7 +327,9 @@ function parseStateSnapshot(raw) {
     retiredToolKeys: Array.isArray(parsed.retiredToolKeys) ? parsed.retiredToolKeys : [],
     lang: parsed.lang === "en" ? "en" : "ko",
     promptHash: typeof parsed.promptHash === "string" ? parsed.promptHash : "",
+    userStep: Number.isSafeInteger(parsed.userStep) ? parsed.userStep : -1,
     retiredPromptHashes: Array.isArray(parsed.retiredPromptHashes) ? parsed.retiredPromptHashes : [],
+    turnPromptHashes: Array.isArray(parsed.turnPromptHashes) ? parsed.turnPromptHashes : [],
     activeTurnId: typeof parsed.activeTurnId === "string" ? parsed.activeTurnId : "",
     lastObservedTurnId: typeof parsed.lastObservedTurnId === "string" ? parsed.lastObservedTurnId : "",
     retiredTurnIds: Array.isArray(parsed.retiredTurnIds) ? parsed.retiredTurnIds : [],
@@ -794,44 +789,6 @@ function atomicWriteJson(filePath, obj) {
   }
 }
 
-function detectFailFastRequested(text) {
-  const s = String(text || "");
-  if (!s.trim()) return false;
-  if (NEGATED_FAIL_FAST_RE.test(s)) return false;
-  return FAIL_FAST_PROMPT_RE.test(s);
-}
-
-function detectAutopilotUpdate(text) {
-  const s = String(text || "");
-  if (!s.trim()) return null;
-  if (NEGATED_AUTOPILOT_RE.test(s)) return false;
-  if (AUTOPILOT_PROMPT_RE.test(s)) return true;
-  return null;
-}
-
-function isAutopilotEnvOrPayload(payload) {
-  const envMode = String(process.env.WATUGONNADO_MODE || "").trim().toLowerCase();
-  if (envMode === "autopilot" || process.env.WATUGONNADO_AUTOPILOT === "1") {
-    return true;
-  }
-  if (!payload || typeof payload !== "object") return false;
-  if (payload.autopilot === true || payload.isSubagent === true || payload.is_subagent === true) {
-    return true;
-  }
-  if (
-    (typeof payload.parentConversationId === "string" && payload.parentConversationId.trim()) ||
-    (typeof payload.parent_session_id === "string" && payload.parent_session_id.trim())
-  ) {
-    return true;
-  }
-  return false;
-}
-
-function isAutopilotActive(state, payload) {
-  if (state.failFastRequested) return false;
-  return Boolean(state.autopilotRequested || isAutopilotEnvOrPayload(payload));
-}
-
 function getInitialInheritedFailures(payload) {
   const fromPayload = Number(payload?.inheritedFailureCount || payload?.inherited_failure_count);
   if (Number.isInteger(fromPayload) && fromPayload > 0) return fromPayload;
@@ -927,104 +884,52 @@ function detectDestructiveShellCommand(cmd) {
   return m ? m[0].trim() : null;
 }
 
-function normalizeFailureSignature(toolName, errorText) {
-  const normErr = String(errorText || "unknown")
-    .toLowerCase()
-    .replace(/\b0x[0-9a-f]+\b/g, "#")
-    .replace(/\b\d+\b/g, "#")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 160);
-  return `${String(toolName || "action").toLowerCase()}::${normErr}`;
+function operationKey(payload, tool, command) {
+  const input = payload.tool_input ?? payload.toolCall?.args ?? {};
+  const actor = payload.agent_id || payload.agentId || "";
+  const target = command.trim() || input.file_path || input.path || JSON.stringify(input);
+  return hashPrompt(JSON.stringify([actor, tool.toLowerCase(), input.workdir || input.cwd || input.Cwd || payload.cwd || "", target]));
 }
 
-function getToolBucketKey(toolName, shellTool) {
-  if (shellTool) return "__shell__";
-  return String(toolName || "action").trim().toLowerCase() || "action";
+function workerKey(payload) {
+  return "worker:" + hashPrompt(String(payload.agent_id || payload.agentId || "session"));
 }
 
-function recordIncidentFailureAndCheckBreaker(state, toolName, shellTool, errorText) {
-  const bucket = getToolBucketKey(toolName, shellTool);
-  const sig = normalizeFailureSignature(toolName, errorText);
-  const prevMap =
-    state.failureCountsBySig && typeof state.failureCountsBySig === "object"
-      ? state.failureCountsBySig
-      : {};
-  const bucketCount = (Number(prevMap[bucket]) || 0) + 1;
-  const sigCount = (Number(prevMap[sig]) || 0) + 1;
-  const clearedBuckets = Array.isArray(state.inheritedClearedBuckets)
-    ? state.inheritedClearedBuckets
-    : [];
-  const inherited = clearedBuckets.includes(bucket) ? 0 : Number(state.inheritedFailures) || 0;
-  const incidentCount = Math.max(bucketCount, sigCount) + inherited;
-  state.failureCountsBySig = {
-    ...prevMap,
-    [bucket]: bucketCount,
-    [sig]: sigCount,
-  };
-  state.consecutiveFailures = (Number(state.consecutiveFailures) || 0) + 1;
+function recordIncidentFailureAndCheckBreaker(state, key, worker) {
+  const count = (state.failureCountsBySig[key] || 0) + 1;
+  state.failureCountsBySig[key] = count;
+  state.workerFailures[worker] = (state.workerFailures[worker] || 0) + 1;
   const limit = state.failFastRequested ? 1 : PER_INCIDENT_FAILURE_LIMIT;
-  const tripped = incidentCount >= limit;
-  return {
-    bucket,
-    sig,
-    incidentCount,
-    consecutiveFailures: state.consecutiveFailures,
-    limit,
-    tripped,
-  };
+  const incidentCount = count + state.inheritedFailures;
+  return { incidentCount, limit, tripped: incidentCount >= limit };
 }
 
-function resetIncidentFailureOnSuccess(state, toolName, shellTool, cmd) {
-  if (shellTool && (isBenignProbeCommand(cmd) || isPureEchoCommand(cmd))) {
-    return false;
-  }
-  const bucket = getToolBucketKey(toolName, shellTool);
-  let changed = false;
-  if (state.consecutiveFailures > 0) {
-    state.consecutiveFailures = 0;
-    changed = true;
-  }
-  const prevMap =
-    state.failureCountsBySig && typeof state.failureCountsBySig === "object"
-      ? state.failureCountsBySig
-      : {};
-  const prefix = `${String(toolName || "action").toLowerCase()}::`;
-  const nextMap = {};
-  let clearedMatchingBucket = false;
-  for (const [k, v] of Object.entries(prevMap)) {
-    if (
-      k === bucket ||
-      k.startsWith(prefix) ||
-      (shellTool && k.startsWith("run_command::")) ||
-      (shellTool && k.startsWith("exec_command::")) ||
-      (shellTool && k.startsWith("bash::"))
-    ) {
-      changed = true;
-      clearedMatchingBucket = true;
-      continue;
+function resetIncidentFailureOnSuccess(state, key, worker) {
+  if (!state.failureCountsBySig[key]) return false;
+  delete state.failureCountsBySig[key];
+  delete state.suspended[key];
+  delete state.workerFailures[worker];
+  state.inheritedFailures = 0;
+  return true;
+}
+
+function recordToolFailure(state, payload, tool, cmd) {
+  const key = operationKey(payload, tool, cmd);
+  const worker = workerKey(payload);
+  const breaker = recordIncidentFailureAndCheckBreaker(state, key, worker);
+  if (state.mode !== "Autopilot" || state.failFastRequested) return breaker;
+  if (state.workerFailures[worker] >= 9) {
+    if (payload.agent_id || payload.agentId) {
+      state.suspended[worker] = "Worker stopped after nine failures without a related recovery.";
+      return { ...breaker, isolated: worker };
     }
-    nextMap[k] = v;
+    return { incidentCount: state.workerFailures[worker], limit: 9, tripped: true };
   }
-  const hasOtherActiveFailures = Object.keys(nextMap).length > 0;
-  const isReadOnlyTool = !shellTool && READ_ONLY_PROBE_TOOL_RE.test(String(toolName || "").trim());
-  const prevCleared = Array.isArray(state.inheritedClearedBuckets)
-    ? state.inheritedClearedBuckets
-    : [];
-  if ((Number(state.inheritedFailures) || 0) > 0 && (clearedMatchingBucket || !isReadOnlyTool)) {
-    if (!hasOtherActiveFailures) {
-      state.inheritedFailures = 0;
-      state.inheritedClearedBuckets = [];
-      changed = true;
-    } else if (!prevCleared.includes(bucket)) {
-      state.inheritedClearedBuckets = [...prevCleared, bucket];
-      changed = true;
-    }
+  if (breaker.tripped) {
+    state.suspended[key] = "Repeated failure. Inspect the failed operation and continue independent work.";
+    return { ...breaker, isolated: key };
   }
-  if (changed) {
-    state.failureCountsBySig = nextMap;
-  }
-  return changed;
+  return breaker;
 }
 
 function buildDestructiveDenyReason(toolName, matchedPattern, autopilot, lang, tripped) {
@@ -1435,7 +1340,7 @@ function isAbortStaleByClear(abortObj, state) {
 function matchesStatePromptAndTurn(abortObj, state, incomingTurnId) {
   if (!abortObj || typeof abortObj.reason !== "string") return false;
   if (abortObj.promptSeq !== state.promptSeq) return false;
-  if (abortObj.turnId && incomingTurnId && abortObj.turnId !== incomingTurnId) return false;
+  // An active stop belongs to the session generation, including later report turns.
   return true;
 }
 
@@ -1503,6 +1408,112 @@ function terminateAntigravityStateError(kind, detail, lang) {
   return 0;
 }
 
+// agy can replay an old lastUserInput with invocationNum zero. Its most recent
+// USER_INPUT step distinguishes a new identical command from that replay.
+function latestUserStep(transcript, text) {
+  if (!transcript || !text) return -1;
+  let fd;
+  try {
+    fd = fs.openSync(transcript, "r");
+    const size = fs.fstatSync(fd).size;
+    const bytes = Buffer.alloc(Math.min(size, 512 * 1024));
+    const length = fs.readSync(fd, bytes, 0, bytes.length, size - bytes.length);
+    for (const line of bytes.toString("utf8", 0, length).trimEnd().split("\n").reverse()) {
+      if (!line.includes("USER_INPUT")) continue;
+      let record;
+      try { record = JSON.parse(line); } catch { continue; }
+      if (record.type !== "USER_INPUT" || record.source !== "USER_EXPLICIT") continue;
+      const content = String(record.content || "");
+      const body = content.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/)?.[1] ?? content;
+      return body.trim() === text && Number.isSafeInteger(record.step_index) ? record.step_index : -1;
+    }
+  } catch { /* Older hosts may omit or truncate the transcript. */ }
+  finally { if (fd !== undefined) fs.closeSync(fd); }
+  return -1;
+}
+
+function resumeCommand(stateFile, stop) {
+  if (!stop || stop.corrupted) return "";
+  return "resume " + hashPrompt(JSON.stringify([path.basename(stateFile), stop.ts, stop._gen, stop.reason])).slice(0, 8);
+}
+
+function stopMessage(stateFile, stop) {
+  const command = resumeCommand(stateFile, stop);
+  return stop.reason + (command ? " After inspection send: " + command :
+    " Restore the session's verified state backup or start a new session.");
+}
+
+function handlePrompt(host, payload, stateFile, abortFile, state, lockToken) {
+  const agy = host === "antigravity";
+  const raw = agy ? payload.lastUserInput : payload.prompt ?? payload.user_prompt;
+  const text = typeof raw === "string" ? raw.trim() : "";
+  const hash = hashPrompt(text);
+  const turn = typeof payload.turn_id === "string" ? payload.turn_id : "";
+  const pending = resolvePendingAbort(abortFile, state, turn);
+  const resumeCode = resumeCommand(stateFile, pending);
+  // Antigravity receives a parent-send warning here, at its next model call.
+  let note = agy ? takePendingSendWarnings() : "";
+  function respond(stop) {
+    if (!stop) {
+      out(contextOutput(host, state.mode, note));
+      return 0;
+    }
+    const reason = stopMessage(stateFile, stop);
+    if (agy) out({ injectSteps: [{ errorMessage: { userMessage: reason } }], terminationBehavior: "terminate" });
+    else out({ continue: false, stopReason: reason });
+    return 0;
+  }
+  const steering = Boolean(turn && turn === state.activeTurnId);
+  const idReplay = turn && ((steering && (hash === state.promptHash || state.turnPromptHashes.includes(hash))) || state.retiredTurnIds.includes(turn) ||
+    hasEntryInEarlierSeq(stateFile, "turns", state.promptSeq, turn));
+  const step = agy ? latestUserStep(payload.transcriptPath, text) : -1;
+  const freshStep = step >= 0 && step > state.userStep;
+  const retiredReplay = agy && !freshStep && (state.retiredPromptHashes.includes(hash) || (step >= 0 && step < state.userStep));
+  const repeat = !turn && !freshStep && hash === state.promptHash;
+  const addressedResume = resumeCode && text === resumeCode;
+  if (!text || idReplay || pending?.corrupted || (!addressedResume && retiredReplay)) return respond(pending);
+
+  const session = path.basename(stateFile, ".json");
+  const decision = applyPrompt(state, payload, text, session, state.promptSeq > 0);
+  note = [note, decision.note].filter(Boolean).join(" ");
+  const resume = !decision.peer && (addressedResume || (decision.resume && (pending || Object.keys(state.suspended).length)));
+  // Without a turn ID, Claude emits a submit event per user message. agy can replay
+  // the last input on every model call: its per-stop challenge disambiguates a replay.
+  if (repeat && !(resume && (!agy || addressedResume))) return respond(pending);
+  if (pending && !resume) return respond(pending);
+  if (resume) {
+    const cleared = clearAbort(abortFile, lockToken);
+    if (!cleared.ok) return respond({ reason: cleared.error });
+    state.pendingAbort = state.activeAbort = null;
+    state.clearFailedError = "";
+    state.suspended = {};
+    state.workerFailures = {};
+    state.failureCountsBySig = {};
+    state.inheritedFailures = 0;
+  } else if (!steering && !decision.peer && state.mode !== "Autopilot" && state.promptSeq > 0) {
+    state.failureCountsBySig = {};
+    state.workerFailures = {};
+    state.inheritedFailures = 0;
+  } else if (state.promptSeq === 0) {
+    state.inheritedFailures = getInitialInheritedFailures(payload);
+  }
+  if (agy) retireAntigravityPrompt(state, hash);
+  if (state.activeTurnId && state.activeTurnId !== turn) {
+    state.retiredTurnIds = [...state.retiredTurnIds.slice(-15), state.activeTurnId];
+  }
+  if (freshStep) state.userStep = step;
+  state.turnPromptHashes = steering ? [...new Set([...state.turnPromptHashes, state.promptHash, hash])] : [hash];
+  state.activeTurnId = turn;
+  state.lastObservedTurnId = "";
+  state.promptHash = hash;
+  state.lang = detectLang(text, state.lang);
+  const claimed = claimGeneration(stateFile, state, lockToken, !steering);
+  if (!claimed.ok) return respond({ reason: claimed.error });
+  if (resume) state._clearGen = state._gen;
+  const saved = saveSessionState(stateFile, state, lockToken);
+  return respond(saved.ok ? null : { reason: saved.error });
+}
+
 function handleAntigravity(event, payload, stateFile, abortFile, state, ioError, lockToken = "") {
   if (ioError && (event === "PreToolUse" || event === "PreInvocation")) {
     const msg = buildAbortReason("state", `Persistence unavailable: ${ioError}`, state.lang);
@@ -1515,83 +1526,14 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError,
   }
 
   if (event === "PreInvocation") {
-    const invNum = typeof payload.invocationNum === "number" ? payload.invocationNum : null;
-    const userText = typeof payload.lastUserInput === "string" ? payload.lastUserInput : "";
-    const pHash = hashPrompt(userText);
-    const isRetired = pHash !== "" && state.retiredPromptHashes.includes(pHash);
-    const isNewPrompt = invNum === 0 || (pHash !== "" && pHash !== state.promptHash && !isRetired);
-    if (isNewPrompt) {
-      retireAntigravityPrompt(state, pHash);
-      if (pHash) {
-        state.retiredPromptHashes = state.retiredPromptHashes.filter((h) => h !== pHash);
-      }
-      state.consecutiveFailures = 0;
-      state.inheritedFailures = getInitialInheritedFailures(payload);
-      state.inheritedClearedBuckets = [];
-      state.failureCountsBySig = {};
-      state.seenToolIds = [];
-      const apUpdate = detectAutopilotUpdate(userText);
-      const ffReq = detectFailFastRequested(userText);
-      state.failFastRequested = ffReq;
-      if (apUpdate !== null) {
-        state.autopilotRequested = apUpdate && !ffReq;
-      } else if (ffReq) {
-        state.autopilotRequested = false;
-      } else if (isAutopilotEnvOrPayload(payload)) {
-        state.autopilotRequested = true;
-      }
-      state.lang = detectLang(userText, state.lang);
-      state.promptHash = pHash;
-      state.pendingAbort = null;
-      state.activeAbort = null;
-      state.stateCorrupted = false;
-      const claimed = claimGeneration(stateFile, state, lockToken, true);
-      if (!claimed.ok) {
-        process.stderr.write(`Watugonnado failed to claim generation: ${claimed.error}\n`);
-        return terminateAntigravityStateError(
-          claimed.lostLock ? "lock" : "state",
-          `${claimed.error} (${stateFile}${claimed.lostLock ? ".lock" : ""})`,
-          state.lang
-        );
-      }
-      const cleared = clearAbort(abortFile, lockToken);
-      if (cleared.lostLock) {
-        process.stderr.write(`Watugonnado lost lock before abort clear (${stateFile}.lock)\n`);
-        return terminateAntigravityStateError("lock", `${cleared.error} (${stateFile}.lock)`, state.lang);
-      }
-      state.clearFailedError = cleared.ok ? "" : cleared.error;
-      state._clearGen = state._gen;
-      const saved = saveSessionState(stateFile, state, lockToken);
-      if (!cleared.ok) {
-        process.stderr.write(`Watugonnado failed to clear abort marker: ${cleared.error}\n`);
-      }
-      if (!saved.ok) {
-        process.stderr.write(`Watugonnado failed to save state: ${saved.error}\n`);
-        return terminateAntigravityStateError(
-          saved.lostLock ? "lock" : "state",
-          `${saved.error} (${stateFile}${saved.lostLock ? ".lock" : ""})`,
-          state.lang
-        );
-      }
-      out({});
-      return 0;
-    }
-    const pending = resolvePendingAbort(abortFile, state);
-    if (pending) {
-      out({
-        injectSteps: [{ errorMessage: { userMessage: pending.reason } }],
-        terminationBehavior: "terminate",
-      });
-      return 0;
-    }
-    out({});
-    return 0;
+    return handlePrompt("antigravity", payload, stateFile, abortFile, state, lockToken);
   }
 
   if (event === "PreToolUse") {
     const pending = resolvePendingAbort(abortFile, state);
-    if (pending) {
-      out({ decision: "deny", reason: pending.reason });
+    const isolated = state.suspended[workerKey(payload)] || state.suspended[operationKey(payload, String(payload.toolCall?.name || ""), extractCommandString(payload))];
+    if (pending || isolated) {
+      out({ decision: "deny", reason: pending ? stopMessage(stateFile, pending) : isolated });
       return 0;
     }
     const cmd = extractCommandString(payload);
@@ -1602,14 +1544,12 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError,
         const toolName = String(payload.toolCall?.name || "run_command");
         const breaker = recordIncidentFailureAndCheckBreaker(
           state,
-          toolName,
-          true,
-          `destructive:${destructiveMatch}`
+          "danger:" + workerKey(payload) + destructiveMatch, workerKey(payload)
         );
         const reason = buildDestructiveDenyReason(
           toolName,
           destructiveMatch,
-          isAutopilotActive(state, payload),
+          (state.mode === "Autopilot"),
           state.lang,
           breaker.tripped
         );
@@ -1626,6 +1566,7 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError,
             state.activeAbort = abortRecord;
             state.pendingAbort = abortRecord;
             writeFencedAbort(stateFile, abortFile, abortRecord, lockToken);
+            notifyBlocked(state.assignment, "danger:" + destructiveMatch);
           }
           if (claimed.ok) {
             saveSessionState(stateFile, state, lockToken);
@@ -1644,69 +1585,16 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError,
         return 0;
       }
     }
+    registerParentSend(cmd);
     out({ decision: "allow" });
     return 0;
   }
 
   if (event === "PostInvocation") {
-    const userText = typeof payload.lastUserInput === "string" ? payload.lastUserInput : "";
-    const pHash = hashPrompt(userText);
-    if (pHash !== "" && state.retiredPromptHashes.includes(pHash)) {
-      out({});
-      return 0;
-    }
-    if (pHash !== "" && !state.promptHash) {
-      state.consecutiveFailures = 0;
-      state.inheritedFailures = getInitialInheritedFailures(payload);
-      state.inheritedClearedBuckets = [];
-      state.failureCountsBySig = {};
-      state.seenToolIds = [];
-      const apUpdate = detectAutopilotUpdate(userText);
-      const ffReq = detectFailFastRequested(userText);
-      state.failFastRequested = ffReq;
-      if (apUpdate !== null) {
-        state.autopilotRequested = apUpdate && !ffReq;
-      } else if (ffReq) {
-        state.autopilotRequested = false;
-      } else if (isAutopilotEnvOrPayload(payload)) {
-        state.autopilotRequested = true;
-      }
-      state.lang = detectLang(userText, state.lang);
-      state.promptHash = pHash;
-      state.pendingAbort = null;
-      state.activeAbort = null;
-      const claimed = claimGeneration(stateFile, state, lockToken, true);
-      if (!claimed.ok) {
-        process.stderr.write(`Watugonnado failed to claim generation: ${claimed.error}\n`);
-        return terminateAntigravityStateError(
-          claimed.lostLock ? "lock" : "state",
-          `${claimed.error} (${stateFile}${claimed.lostLock ? ".lock" : ""})`,
-          state.lang
-        );
-      }
-      const cleared = clearAbort(abortFile, lockToken);
-      if (cleared.lostLock) {
-        process.stderr.write(`Watugonnado lost lock before abort clear (${stateFile}.lock)\n`);
-        return terminateAntigravityStateError("lock", `${cleared.error} (${stateFile}.lock)`, state.lang);
-      }
-      state.clearFailedError = cleared.ok ? "" : cleared.error;
-      state._clearGen = state._gen;
-      const saved = saveSessionState(stateFile, state, lockToken);
-      if (!saved.ok) {
-        process.stderr.write(`Watugonnado failed to save state: ${saved.error}\n`);
-        return terminateAntigravityStateError(
-          saved.lostLock ? "lock" : "state",
-          `${saved.error} (${stateFile}${saved.lostLock ? ".lock" : ""})`,
-          state.lang
-        );
-      }
-      out({});
-      return 0;
-    }
     const pending = resolvePendingAbort(abortFile, state);
     if (pending) {
       out({
-        injectSteps: [{ errorMessage: { userMessage: pending.reason } }],
+        injectSteps: [{ errorMessage: { userMessage: stopMessage(stateFile, pending) } }],
         terminationBehavior: "terminate",
       });
       return 0;
@@ -1729,7 +1617,7 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError,
       }
     }
 
-    const userText = String(payload.lastUserInput || "");
+    const userText = String(payload.lastUserInput || "").trim();
     const pHash = hashPrompt(userText);
     if (
       pHash &&
@@ -1740,35 +1628,11 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError,
       out({});
       return 0;
     }
-    if (userText.trim()) {
-      const apUpdate = detectAutopilotUpdate(userText);
-      if (detectFailFastRequested(userText)) {
-        state.failFastRequested = true;
-        if (apUpdate !== true) state.autopilotRequested = false;
-      } else if (NEGATED_FAIL_FAST_RE.test(userText)) {
-        state.failFastRequested = false;
-      }
-      if (apUpdate !== null && !state.failFastRequested) {
-        state.autopilotRequested = apUpdate;
-      }
-      state.lang = detectLang(userText, state.lang);
-      if (!state.promptHash && pHash) state.promptHash = pHash;
-    }
-
     const cmd = extractCommandString(payload);
     const shellTool = isShellTool(payload, cmd);
     const failure = extractFailure(payload, event, "antigravity");
     if (!failure) {
-      let needSave = resetIncidentFailureOnSuccess(state, toolName, shellTool, cmd);
-      if (
-        !state.failFastRequested &&
-        !state.autopilotRequested &&
-        AGENT_COLLAB_TOOL_RE.test(toolName) &&
-        detectAutopilotUpdate(userText) !== false
-      ) {
-        state.autopilotRequested = true;
-        needSave = true;
-      }
+      const needSave = resetIncidentFailureOnSuccess(state, operationKey(payload, toolName, cmd), workerKey(payload));
       if (needSave) {
         const claimed = claimGeneration(stateFile, state, lockToken, false);
         if (claimed.ok) saveSessionState(stateFile, state, lockToken);
@@ -1785,8 +1649,15 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError,
       state.seenToolIds = [...state.seenToolIds.slice(-31), dedupKey];
     }
     const errMsg = typeof failure === "string" ? failure : failure.message;
-    const autopilot = isAutopilotActive(state, payload);
-    const breaker = recordIncidentFailureAndCheckBreaker(state, toolName, shellTool, errMsg);
+    const autopilot = (state.mode === "Autopilot");
+    const breaker = recordToolFailure(state, payload, toolName, cmd);
+    if (breaker.isolated) {
+      const saved = saveSessionState(stateFile, state, lockToken);
+      if (!saved.ok) throw new Error(saved.error);
+      notifyBlocked(state.assignment, breaker.isolated);
+      out({});
+      return 0;
+    }
     const claimed = claimGeneration(stateFile, state, lockToken, false);
     if (claimed.lostLock) {
       process.stderr.write(`Watugonnado lost lock ownership before state write (${stateFile}.lock)\n`);
@@ -1824,6 +1695,7 @@ function handleAntigravity(event, payload, stateFile, abortFile, state, ioError,
       return 1;
     }
     const writeRes = writeFencedAbort(stateFile, abortFile, abortRecord, lockToken);
+    notifyBlocked(state.assignment, operationKey(payload, toolName, cmd));
     if (writeRes.lostLock) {
       process.stderr.write(`Watugonnado lost lock ownership before abort write (${stateFile}.lock)\n`);
       return 1;
@@ -1855,78 +1727,16 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
   }
 
   if (event === "UserPromptSubmit") {
-    const promptText = String(payload.prompt || payload.user_prompt || "");
-    for (const tid of [state.activeTurnId, state.lastObservedTurnId]) {
-      if (tid && !state.retiredTurnIds.includes(tid)) {
-        state.retiredTurnIds = [...state.retiredTurnIds.slice(-15), tid];
-      }
-    }
-    state.activeTurnId = typeof payload.turn_id === "string" ? payload.turn_id : "";
-    state.lastObservedTurnId = "";
-    state.consecutiveFailures = 0;
-    state.inheritedFailures = getInitialInheritedFailures(payload);
-    state.inheritedClearedBuckets = [];
-    state.failureCountsBySig = {};
-    state.seenToolIds = [];
-    const apUpdate = detectAutopilotUpdate(promptText);
-    const ffReq = detectFailFastRequested(promptText);
-    state.failFastRequested = ffReq;
-    if (apUpdate !== null) {
-      state.autopilotRequested = apUpdate && !ffReq;
-    } else if (ffReq) {
-      state.autopilotRequested = false;
-    } else if (isAutopilotEnvOrPayload(payload)) {
-      state.autopilotRequested = true;
-    }
-    state.lang = detectLang(promptText, state.lang);
-    state.promptHash = hashPrompt(promptText);
-    state.pendingAbort = null;
-    state.activeAbort = null;
-    state.stateCorrupted = false;
-    const claimed = claimGeneration(stateFile, state, lockToken, true);
-    if (!claimed.ok) {
-      const reason = buildAbortReason(
-        claimed.lostLock ? "lock" : "state",
-        `${claimed.error} (${stateFile}${claimed.lostLock ? ".lock" : ""})`,
-        state.lang
-      );
-      process.stderr.write(`Watugonnado failed to claim generation: ${claimed.error}\n`);
-      out({ continue: false, stopReason: reason });
-      return 0;
-    }
-    const cleared = clearAbort(abortFile, lockToken);
-    if (cleared.lostLock) {
-      const reason = buildAbortReason("lock", `${cleared.error} (${stateFile}.lock)`, state.lang);
-      process.stderr.write(`${reason}\n`);
-      out({ continue: false, stopReason: reason });
-      return 0;
-    }
-    state.clearFailedError = cleared.ok ? "" : cleared.error;
-    state._clearGen = state._gen;
-    const saved = saveSessionState(stateFile, state, lockToken);
-    if (!cleared.ok) {
-      process.stderr.write(`Watugonnado failed to clear abort marker: ${cleared.error}\n`);
-    }
-    if (!saved.ok) {
-      process.stderr.write(`Watugonnado failed to save state: ${saved.error}\n`);
-      const reason = buildAbortReason(
-        saved.lostLock ? "lock" : "state",
-        `${saved.error} (${stateFile}${saved.lostLock ? ".lock" : ""})`,
-        state.lang
-      );
-      out({ continue: false, stopReason: reason });
-      return 0;
-    }
-    out({});
-    return 0;
+    return handlePrompt(host, payload, stateFile, abortFile, state, lockToken);
   }
 
   const incomingTurnId = typeof payload.turn_id === "string" ? payload.turn_id : "";
 
   if (event === "PreToolUse") {
     const pending = resolvePendingAbort(abortFile, state, incomingTurnId);
-    if (pending) {
-      process.stderr.write(pending.reason + "\n");
+    const isolated = state.suspended[workerKey(payload)] || state.suspended[operationKey(payload, String(payload.tool_name || ""), extractCommandString(payload))];
+    if (pending || isolated) {
+      process.stderr.write((pending ? stopMessage(stateFile, pending) : isolated) + "\n");
       return 2;
     }
     if (
@@ -1934,8 +1744,8 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
       (state.retiredTurnIds.includes(incomingTurnId) ||
         hasEntryInEarlierSeq(stateFile, "turns", state.promptSeq, incomingTurnId))
     ) {
-      out({});
-      return 0;
+      process.stderr.write("Watugonnado: tool call belongs to a retired turn.");
+      return 2;
     }
     const cmd = extractCommandString(payload);
     const shellTool = isShellTool(payload, cmd);
@@ -1945,14 +1755,12 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
         const toolName = String(payload.tool_name || "exec_command");
         const breaker = recordIncidentFailureAndCheckBreaker(
           state,
-          toolName,
-          true,
-          `destructive:${destructiveMatch}`
+          "danger:" + workerKey(payload) + destructiveMatch, workerKey(payload)
         );
         const reason = buildDestructiveDenyReason(
           toolName,
           destructiveMatch,
-          isAutopilotActive(state, payload),
+          (state.mode === "Autopilot"),
           state.lang,
           breaker.tripped
         );
@@ -1969,6 +1777,7 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
             state.activeAbort = abortRecord;
             state.pendingAbort = abortRecord;
             writeFencedAbort(stateFile, abortFile, abortRecord, lockToken);
+            notifyBlocked(state.assignment, "danger:" + destructiveMatch);
           }
           if (claimed.ok) {
             saveSessionState(stateFile, state, lockToken);
@@ -1986,6 +1795,7 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
         return 2;
       }
     }
+    registerParentSend(cmd);
     out({});
     return 0;
   }
@@ -2027,15 +1837,13 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
     const shellTool = isShellTool(payload, cmd);
     const failure = extractFailure(payload, event, host);
     if (!failure) {
-      if (resetIncidentFailureOnSuccess(state, toolName, shellTool, cmd)) {
-        turnUpdated = true;
-      }
-      if (!state.failFastRequested && !state.autopilotRequested && AGENT_COLLAB_TOOL_RE.test(toolName)) {
-        state.autopilotRequested = true;
+      if (resetIncidentFailureOnSuccess(state, operationKey(payload, toolName, cmd), workerKey(payload))) {
         turnUpdated = true;
       }
       if (turnUpdated) saveSessionState(stateFile, state, lockToken);
-      out({});
+      // A parent hc send that could not be registered tells the sender right after it ran.
+      const warning = shellTool ? takeSendWarning(cmd) : "";
+      out(warning ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: warning } } : {});
       return 0;
     }
     if (typeof failure === "object" && failure.benignProbe && !state.failFastRequested) {
@@ -2048,8 +1856,15 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
       state.seenToolIds = [...state.seenToolIds.slice(-31), toolId];
     }
     const errMsg = typeof failure === "string" ? failure : failure.message;
-    const autopilot = isAutopilotActive(state, payload);
-    const breaker = recordIncidentFailureAndCheckBreaker(state, toolName, shellTool, errMsg);
+    const autopilot = (state.mode === "Autopilot");
+    const breaker = recordToolFailure(state, payload, toolName, cmd);
+    if (breaker.isolated) {
+      const saved = saveSessionState(stateFile, state, lockToken);
+      if (!saved.ok) throw new Error(saved.error);
+      notifyBlocked(state.assignment, breaker.isolated);
+      out({});
+      return 0;
+    }
     const claimed = claimGeneration(stateFile, state, lockToken, false);
     if (!breaker.tripped) {
       if (!claimed.lostLock && claimed.ok) {
@@ -2085,6 +1900,7 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
       return 0;
     }
     const writeRes = writeFencedAbort(stateFile, abortFile, abortRecord, lockToken);
+    notifyBlocked(state.assignment, operationKey(payload, toolName, cmd));
     if (!writeRes.ok && !saved.ok && !writeRes.lostLock) {
       writeEmergencyAbort(abortFile, abortRecord);
     }
@@ -2095,7 +1911,7 @@ function handleClaudeOrCodex(host, event, payload, stateFile, abortFile, state, 
     }
     out({
       continue: false,
-      stopReason: reason,
+      stopReason: stopMessage(stateFile, abortRecord),
     });
     return 0;
   }
@@ -2134,7 +1950,18 @@ function main() {
   const payload = input.payload;
   const host = detectHost(cli, payload);
   const event = payload.hookEventName || payload.hook_event_name || cli.event || "";
-  const sessionId = payload.conversationId || payload.session_id || "";
+  const sessionId = payload.conversationId || payload.session_id || payload.thread_id ||
+    payload.transcriptPath || payload.transcript_path || (host === "codex" && process.env.CODEX_THREAD_ID);
+  if (!sessionId) {
+    // Never share mutable state across unidentified sessions.
+    if (event === "PreToolUse" && detectDestructiveShellCommand(extractCommandString(payload))) {
+      if (host === "antigravity") out({ decision: "deny", reason: "Destructive action in unidentified session" });
+      else { process.stderr.write("Destructive action in unidentified session"); process.exitCode = 2; }
+    } else if (event === "PreInvocation" || event === "UserPromptSubmit") {
+      out(contextOutput(host, "Step-by-Step"));
+    } else out({});
+    return;
+  }
   const { stateFile, ioError } = getStateFile(host, sessionId);
   const abortFile = getAbortFile(stateFile);
 

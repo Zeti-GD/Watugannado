@@ -20,6 +20,7 @@ Inspired by `pstack`-style engineering rigor, **Watugonnado** (`v1.0.0`) enforce
 - [Universal Action Fail-Fast & Guard Hook](#universal-action-fail-fast--guard-hook)
 - [Evidence-First Verification (`watugonnado-verify`)](#evidence-first-verification-watugonnado-verify)
 - [Epistemic Reply Rules](#epistemic-reply-rules)
+- [Installation](#installation)
 - [Cross-Harness Architecture & File Structure](#cross-harness-architecture--file-structure)
 
 ---
@@ -116,26 +117,20 @@ If new evidence makes a `Skipped` or `Cancelled` step necessary again, its strik
 
 ## Execution Modes: Step-by-Step vs. Continuous vs. Autopilot
 
-- **`Step-by-Step` (Default)**:
-  1. Perform read-only reconnaissance first.
-  2. Present the full Todo checklist with the current step marked `In progress`.
-  3. Explain the exact planned actions and expected impact, then wait for explicit user confirmation before each state-changing step.
-- **`Continuous` (Opt-In)**:
-  - Activated when the user requests *"run continuously"*, *"auto"*, *"연속 진행"*, or *"끝까지 해줘"*.
-  - Switches the header to `Mode: Continuous` and executes steps sequentially while rendering the updated checklist at each phase transition.
-  - Stops only on `Blocked`, backtracking, or out-of-scope destructive actions.
-- **`Autopilot` (Agent-to-Agent / Opt-In)**:
-  - Activated when agents collaborate (subagent delegation, multi-agent workflows, swarm, or peer terminals) or when the user requests *"autopilot"*, *"agent-to-agent"*, *"자동 주행"*, *"오토파일럿"*, or *"에이전트끼리"*.
-  - **Bounded Self-Healing (Does Not Stop)**: Continues automatically through recoverable tool/build/test failures, plan revisions (`Revised` + self-backtracking), single subagent failures (reassignment with failure-count carryover), and 1st-pass `Verify & Prove` `FAIL` verdicts (repair and re-verify against the same acceptance criteria).
-  - **Action Block vs. Workflow Stop**: Blocks unapproved dangerous actions pre-execution while continuing via safe authorized paths if available; direct user stop/cancel orders override all rules.
-  - **5 Hard-Stop Conditions**:
-    1. **Out-of-Scope or Unapproved Destructive Action**: Edits outside the designated scope or destructive actions inside scope (`git reset --hard`, `git push --force`, etc.) when no safe authorized path exists (on external mutation timeout, check outcome first).
-    2. **Security, Credential & Permission Boundary**: Blocks secret exposure or auth/sandbox bypass before attempt; stops on missing permissions only when human grant is the sole remaining step (never logs/requests raw secrets).
-    3. **Infinite Loop & Deadlock Circuit Breaker (`N=3` Per Incident)**: Halts when an incident fails `N=3` times without succeeding on a required step (1 initial + 2 recovery failures, or sooner with no new hypothesis; resets to `0` on success with no cumulative cap, and carries unresolved counts across subagent reassignments and `Revised` steps), or on unresolvable circular wait deadlocks.
-    4. **Core Goal Contradiction or Missing Mandatory Source**: Halts when continuing would require making a core user decision because an unsubstitutable source is missing or requirements invert the acceptance criteria.
-    5. **Audit Trail or Shared Session State Corruption**: Distinguishes transient lock contention (wait/re-check) from actual corruption (`stateCorrupted`, lost lock ownership), halting mutations across all sharing agents without force-deleting locks.
+The hook publishes the saved session mode to the assistant. Human conversations start in Step-by-Step. Request Continuous explicitly to change mode. A peer message, delegation, or resume preserves the human session mode.
 
----
+Verified new worker sessions start in Autopilot. Repeated failures suspend the affected operation while independent work continues. See the [workflow rules](rules/AGENTS.md) for handoff, reporting and recovery commands.
+
+**Handing work to an agent.** A session enters Autopilot only when its first prompt carries a verified assignment. This also covers a terminal emptied with `/clear`. The proof is a receipt on disk written by the sender, not the shape of the message, so a changed envelope, a newline turned into a space or decomposed Hangul still match. Anything that cannot be proven stays in Step-by-Step, and the receiver records why next to the receipt.
+
+| Sender | How | Result readable by the sender |
+| :--- | :--- | :--- |
+| Herdr agent terminal | `node hooks/handoff.mjs assign <address or name> --file task.md` | Printed verdict: `accepted`, `not accepted (<reason>)` or `not yet acknowledged`. Enter is pressed once only if the task is still waiting in the receiver's input. |
+| Herdr parent to its child | A literal `hc send` (quoted text or PowerShell here-string) | The guard registers it. A send built by the shell gets a warning instead. |
+| A new process outside Herdr | `node hooks/handoff.mjs token --file task.md`, then start it with the printed `WATUGONNADO_ASSIGNMENT=<id>` and the same task | `node hooks/handoff.mjs status <id>` |
+| Anything else | Typed or pasted text | Treated as a person. Step-by-Step. |
+
+Typical reasons are `not-first-message` (clear the receiver and send again), `expired`, `body-mismatch`, `mixed-with-typed-text` and `already-claimed`. A person can still type `Step-by-Step` or `fail-fast` in an Autopilot session to tighten it. `Continuous` is ignored there.
 
 ## Two-Tier Guard & Per-Incident `N=3` Circuit Breaker
 
@@ -182,6 +177,34 @@ Every conversational turn follows four strict reporting rules:
 
 ---
 
+## Installation
+
+**Requirements.** Node.js 18 or newer on `PATH` (developed and tested on Node 24). Herdr (`hc`) is optional. It is needed only to hand work between terminals.
+
+1. Clone or download this folder anywhere.
+2. Run `node scripts/install.mjs`. Add `--dry-run` to see the plan first. The script
+   - copies the plugin to `~/.agents/plugins/Watugonnado` and lists it in the local marketplace there,
+   - copies it to Antigravity's plugin folder (`~/.gemini/config/plugins/Watugonnado`),
+   - refreshes copies that Claude Code or Codex already cached,
+   - installs the always-on rules: `~/.claude/rules/watugonnado.md` and a marked block in `~/.codex/AGENTS.md`.
+
+   It never deletes a file and never edits text outside its own block.
+3. Finish in each host. The script prints these steps with your real paths.
+
+| Host | First install | After every update |
+| :--- | :--- | :--- |
+| Claude Code | `/plugin marketplace add ~/.agents/plugins`, then `/plugin install Watugonnado@local-agents` | Restart the session |
+| Codex | Add `[marketplaces.local-agents]` (`source_type = "local"`, `source = '<home>/.agents/plugins'`) and `[plugins."Watugonnado@local-agents"]` (`enabled = true`) to `~/.codex/config.toml` | Approve the hooks in `/hooks`. Codex asks again whenever a plugin file changes |
+| Antigravity | Start a new conversation | Start a new conversation |
+
+4. Check the install with `node scripts/doctor.mjs`. It runs the hooks the way the hosts do and prints `PASS` or `FAIL` for the launcher, a blocked destructive command, a verified assignment and the rules.
+
+Run the tests with `node --test "tests/*.test.mjs"` (Node 22 or newer).
+
+The hook launcher finds the plugin under any marketplace name and version folder, so renaming the marketplace or raising the version does not break the hooks. After editing the launcher in `scripts/build-hooks.mjs`, run `node scripts/build-hooks.mjs` to rewrite `hooks/hooks.json`.
+
+---
+
 ## Cross-Harness Architecture & File Structure
 
 | Host Harness | Manifest / Rules | Native Todo Sync | Hard Fail-Fast Hook Events |
@@ -200,7 +223,9 @@ Watugonnado/
 │   └── plugin.json                 # Codex plugin manifest & UI metadata
 ├── hooks/
 │   ├── hooks.json                  # Claude Code & Codex hook definitions
-│   └── watugonnado-guard.mjs       # Cross-harness Fail-Fast guard script (Node.js)
+│   ├── watugonnado-guard.mjs       # Cross-harness Fail-Fast guard script (Node.js)
+│   ├── session-policy.mjs          # Session origin and mode decisions
+│   └── handoff.mjs                 # Handoff receipts and the assign / report / token / status CLI
 ├── rules/
 │   └── AGENTS.md                   # Core workflow, audit trail, fail-fast & reply rules
 ├── skills/
@@ -208,6 +233,11 @@ Watugonnado/
 │   │   └── SKILL.md                # Main SpellDeck router & persistent Todo workflow skill
 │   └── watugonnado-verify/
 │       └── SKILL.md                # Mandatory 4-level evidence-first verification skill
+├── scripts/
+│   ├── install.mjs                 # Installer for the three hosts
+│   ├── doctor.mjs                  # Install check
+│   └── build-hooks.mjs             # Writes the launcher into hooks/hooks.json
+├── tests/                          # node --test suites
 ├── hooks.json                      # Antigravity hook definitions
 ├── plugin.json                     # Root plugin identifier
 ├── README.md                       # English documentation

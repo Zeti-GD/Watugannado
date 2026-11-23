@@ -20,6 +20,7 @@
 - [通用快速失败（Universal Action Fail-Fast）与守卫钩子](#通用快速失败universal-action-fail-fast与守卫钩子)
 - [证据优先验证（`watugonnado-verify`）](#证据优先验证watugonnado-verify)
 - [认知标注与回复规范](#认知标注与回复规范)
+- [安装](#安装)
 - [跨平台架构与文件结构](#跨平台架构与文件结构)
 
 ---
@@ -116,26 +117,20 @@ AI 编程代理在执行复杂任务时，常出现跳过规划、悄悄删除�
 
 ## 执行模式：分步确认（Step-by-Step）、连续执行（Continuous）与自动驾驶（Autopilot）
 
-- **`Step-by-Step`（默认模式）**：
-  1. 先执行只读侦察以掌握真实上下文。
-  2. 展示完整 Todo 清单并将当前步骤标为 `In progress`。
-  3. 说明具体计划操作与预期影响，在每个改变状态的步骤执行前等待用户明确确认。
-- **`Continuous`（按需启用）**：
-  - 当用户发出 *"run continuously"*、*"auto"*、*"연속 진행"* 或 *"끝까지 해줘"* 等指令时开启。
-  - 状态栏切换为 `Mode: Continuous`，在每次阶段切换时更新清单并顺序执行。
-  - 仅在遇到 `Blocked`、需要回溯（Backtracking）或出现越界破坏性操作时暂停。
-- **`Autopilot`（代理间协作 / 按需启用）**：
-  - 当代理之间协同工作（子代理委派、多代理工作流、Swarm 或同级终端）或用户请求 *"autopilot"*、*"agent-to-agent"*、*"자동 주행"*、*"오토파일럿"*、*"에이전트끼리"* 时开启。
-  - **有界自愈（不中断）**：可恢复的工具/构建/测试失败、因前提变化导致的 `Revised` 回溯、单个子代理失败（结转失败计数后重新分配）以及 `Verify & Prove` 首次 `FAIL` 均不中断流程，而是按原验收标准修复并重验。
-  - **单步拦截与全局中止分离**：执行前先拦截未授权高危操作，若存在安全合规路径则继续推进；用户直接下达的中止/取消指令优先于一切规则。
-  - **5 大硬停止条件**：
-    1. **越界或未授权破坏性操作**：修改指定范围外文件，或在范围内执行无安全替代方案的破坏性操作（`git reset --hard`、`git push --force` 等；外部变更超时先核查结果）。
-    2. **安全、凭据与权限边界**：首次尝试前阻断密钥泄露或鉴权/沙盒绕过；权限不足时先检查合规认证手段，仅在只剩人工授权时停止（绝不索要或记录明文密钥）。
-    3. **死循环与死锁熔断器（单次事件 `N=3`）**：同一必需步骤或操作在未恢复成功前连续失败达 `N=3` 次（首次 1 次 + 恢复失败 2 次，或无新假设可试时提前触发；一旦恢复成功即归零且无全局累计上限，未解决计数跨子代理重派与 `Revised` 继承），或确认存在无法解除的循环等待死锁时停止。
-    4. **核心目标矛盾或缺少不可替代的必需真值源**：范围检索后仍缺少不可替代的必需输入或需求冲突导致验收标准反转、继续执行将替用户做核心决策时停止。
-    5. **审计追踪或共享会话状态损坏**：区分瞬时锁争用（等待重检）与无法判定最新状态、写入所有权或中止标记有效性的真实损坏（`stateCorrupted` 等），后者立即停止所有共享代理的变更且不强行删锁。
+钩子会把保存的会话模式告知助手。由人发起的对话以 Step-by-Step 开始。要切换模式，需要明确要求 Continuous。来自其他代理的消息、委派或恢复都不会改变人的会话模式。
 
----
+经过验证的新工作会话以 Autopilot 启动。反复失败的操作会被暂停，独立的工作继续进行。交接、汇报和恢复命令见[工作流规则](rules/AGENTS.md)。
+
+**把任务交给代理。** 只有当会话的第一条提示带有经过验证的分派时，会话才会进入 Autopilot。用 `/clear` 清空的终端也是如此。凭据不是消息的外形，而是发送方写在磁盘上的回执。因此即使信封有变化、换行变成空格，或者韩文被分解，也仍然可以匹配。凡是无法证明的情况都保持 Step-by-Step，接收方会把原因记录在回执旁边。
+
+| 发送方 | 方法 | 发送方可读取的结果 |
+| :--- | :--- | :--- |
+| Herdr 代理终端 | `node hooks/handoff.mjs assign <地址或名称> --file task.md` | 打印判定结果，为 `accepted`、`not accepted (<原因>)` 或 `not yet acknowledged` 之一。仅当任务仍停留在接收方的输入框中时，才按一次 Enter。 |
+| Herdr 父终端发给子终端 | 字面量 `hc send`（带引号的文本或 PowerShell here-string） | 由守卫登记。由 shell 拼出的正文会收到警告。 |
+| Herdr 之外的新进程 | 运行 `node hooks/handoff.mjs token --file task.md`，再用打印出的 `WATUGONNADO_ASSIGNMENT=<id>` 和相同的任务启动该进程 | `node hooks/handoff.mjs status <id>` |
+| 其他情况 | 键入或粘贴的文本 | 视为人，保持 Step-by-Step。 |
+
+常见原因有 `not-first-message`（清空接收方后重新发送）、`expired`、`body-mismatch`、`mixed-with-typed-text` 和 `already-claimed`。在 Autopilot 会话中，人仍可输入 `Step-by-Step` 或 `fail-fast` 收紧模式，但 `Continuous` 会被忽略。
 
 ## 双层守卫（Two-Tier Guard）与单次事件 `N=3` 熔断器
 
@@ -182,6 +177,34 @@ Watugonnado 在规则文件（[`rules/AGENTS.md`](./rules/AGENTS.md)）和钩子
 
 ---
 
+## 安装
+
+**前提条件。** `PATH` 中有 Node.js 18 或更高版本（开发和测试使用 Node 24）。Herdr（`hc`）是可选的，只有在终端之间交接任务时才需要。
+
+1. 把这个文件夹克隆或下载到任意位置。
+2. 运行 `node scripts/install.mjs`。想先查看计划，可以加上 `--dry-run`。脚本会完成以下工作。
+   - 把插件复制到 `~/.agents/plugins/Watugonnado`，并登记到那里的本地市场。
+   - 复制到 Antigravity 的插件目录（`~/.gemini/config/plugins/Watugonnado`）。
+   - 更新 Claude Code 或 Codex 已经缓存的副本。
+   - 安装常驻规则，即 `~/.claude/rules/watugonnado.md` 以及 `~/.codex/AGENTS.md` 中带标记的区块。
+
+   它不会删除任何文件，也不会改动自身区块之外的文字。
+3. 在各个宿主中完成剩余步骤。脚本会用你的实际路径打印这些步骤。
+
+| 宿主 | 首次安装 | 每次更新之后 |
+| :--- | :--- | :--- |
+| Claude Code | 先执行 `/plugin marketplace add ~/.agents/plugins`，再执行 `/plugin install Watugonnado@local-agents` | 重启会话 |
+| Codex | 在 `~/.codex/config.toml` 中加入 `[marketplaces.local-agents]`（`source_type = "local"`，`source = '<home>/.agents/plugins'`）和 `[plugins."Watugonnado@local-agents"]`（`enabled = true`） | 在 `/hooks` 中批准钩子。插件文件一有变化，Codex 就会再次询问 |
+| Antigravity | 开始一个新对话 | 开始一个新对话 |
+
+4. 用 `node scripts/doctor.mjs` 检查安装。它按宿主的方式运行钩子，并针对启动器、破坏性命令拦截、已验证的分派以及规则打印 `PASS` 或 `FAIL`。
+
+运行测试使用 `node --test "tests/*.test.mjs"`（需要 Node 22 或更高版本）。
+
+无论市场名称和版本目录是什么，钩子启动器都能找到插件。因此改市场名称或提升版本都不会让钩子失效。修改 `scripts/build-hooks.mjs` 中的启动器之后，请运行 `node scripts/build-hooks.mjs` 重新生成 `hooks/hooks.json`。
+
+---
+
 ## 跨平台架构与文件结构
 
 | 宿主平台 | 清单与规则文件 | 原生 Todo 同步 | Fail-Fast 钩子事件 |
@@ -200,7 +223,9 @@ Watugonnado/
 │   └── plugin.json                 # Codex 插件清单与界面元数据
 ├── hooks/
 │   ├── hooks.json                  # Claude Code 与 Codex 钩子配置
-│   └── watugonnado-guard.mjs       # 跨平台 Fail-Fast 守卫脚本 (Node.js)
+│   ├── watugonnado-guard.mjs       # 跨平台 Fail-Fast 守卫脚本 (Node.js)
+│   ├── session-policy.mjs          # 会话来源与模式判定
+│   └── handoff.mjs                 # 交接回执以及 assign / report / token / status 命令行
 ├── rules/
 │   └── AGENTS.md                   # 工作流、审计追踪、Fail-Fast 与回复规范
 ├── skills/
@@ -208,6 +233,11 @@ Watugonnado/
 │   │   └── SKILL.md                # 主 SpellDeck 路由与持久化 Todo 工作流技能
 │   └── watugonnado-verify/
 │       └── SKILL.md                # 强制 4 级证据优先验证技能
+├── scripts/
+│   ├── install.mjs                 # 三个宿主的安装脚本
+│   ├── doctor.mjs                  # 安装检查
+│   └── build-hooks.mjs             # 把启动器写入 hooks/hooks.json
+├── tests/                          # node --test 测试集
 ├── hooks.json                      # Antigravity 钩子配置
 ├── plugin.json                     # 根插件标识文件
 ├── README.md                       # 英文文档
