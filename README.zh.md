@@ -17,7 +17,7 @@
 - [五大标准法术卡组（SpellDecks）](#五大标准法术卡组spelldecks)
 - [7 种状态的不可变审计追踪](#7-种状态的不可变审计追踪)
 - [执行模式：分步确认（Step-by-Step）、连续执行（Continuous）与自动驾驶（Autopilot）](#执行模式分步确认step-by-step连续执行continuous与自动驾驶autopilot)
-- [通用快速失败（Universal Action Fail-Fast）与守卫钩子](#通用快速失败universal-action-fail-fast与守卫钩子)
+- [双层守卫（Two-Tier Guard）与单次事件 `N=3` 熔断器](#双层守卫two-tier-guard与单次事件-n3-熔断器)
 - [证据优先验证（`watugonnado-verify`）](#证据优先验证watugonnado-verify)
 - [认知标注与回复规范](#认知标注与回复规范)
 - [安装](#安装)

@@ -17,7 +17,7 @@
 - [5가지 표준 스펠덱(SpellDeck)](#5가지-표준-스펠덱spelldeck)
 - [7가지 상태 기반 불변 감사 추적](#7가지-상태-기반-불변-감사-추적)
 - [실행 모드: 단계별 승인(Step-by-Step) vs 연속 진행(Continuous) vs 자동 주행(Autopilot)](#실행-모드-단계별-승인step-by-step-vs-연속-진행continuous-vs-자동-주행autopilot)
-- [범용 즉시 중단(Universal Action Fail-Fast) 및 가드 훅](#범용-즉시-중단universal-action-fail-fast-및-가드-훅)
+- [2계층 가드(Two-Tier Guard) 및 회당 `N=3` 서킷 브레이커](#2계층-가드two-tier-guard-및-회당-n3-서킷-브레이커)
 - [증거 우선 검증 (`watugonnado-verify`)](#증거-우선-검증-watugonnado-verify)
 - [인식론적 응답 작성 규칙](#인식론적-응답-작성-규칙)
 - [설치](#설치)

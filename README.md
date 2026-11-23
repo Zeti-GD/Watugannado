@@ -17,7 +17,7 @@ Inspired by `pstack`-style engineering rigor, **Watugonnado** (`v1.0.0`) enforce
 - [Canonical SpellDecks](#canonical-spelldecks)
 - [7-Status Immutable Audit Trail](#7-status-immutable-audit-trail)
 - [Execution Modes: Step-by-Step vs. Continuous vs. Autopilot](#execution-modes-step-by-step-vs-continuous-vs-autopilot)
-- [Universal Action Fail-Fast & Guard Hook](#universal-action-fail-fast--guard-hook)
+- [Two-Tier Guard & Per-Incident `N=3` Circuit Breaker](#two-tier-guard--per-incident-n3-circuit-breaker)
 - [Evidence-First Verification (`watugonnado-verify`)](#evidence-first-verification-watugonnado-verify)
 - [Epistemic Reply Rules](#epistemic-reply-rules)
 - [Installation](#installation)

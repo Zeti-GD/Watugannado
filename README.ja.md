@@ -17,7 +17,7 @@
 - [5 つの標準スペルデッキ (SpellDeck)](#5-つの標準スペルデッキ-spelldeck)
 - [7 ステータスによる不変の監査証跡](#7-ステータスによる不変の監査証跡)
 - [実行モード: Step-by-Step と Continuous と Autopilot](#実行モード-step-by-step-と-continuous-と-autopilot)
-- [Universal Action Fail-Fast とガードフック](#universal-action-fail-fast-とガードフック)
+- [2 階層ガード（Two-Tier Guard）と事象あたり `N=3` サーキットブレーカー](#2-階層ガードtwo-tier-guardと事象あたり-n3-サーキットブレーカー)
 - [証拠優先の検証 (`watugonnado-verify`)](#証拠優先の検証-watugonnado-verify)
 - [認識論的レポート規則](#認識論的レポート規則)
 - [インストール](#インストール)

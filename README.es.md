@@ -17,7 +17,7 @@ Inspirado en la disciplina de ingeniería de `pstack`, **Watugonnado** (`v1.0.0`
 - [Los 5 SpellDecks canónicos](#los-5-spelldecks-canónicos)
 - [Registro de auditoría inmutable de 7 estados](#registro-de-auditoría-inmutable-de-7-estados)
 - [Modos de ejecución: Step-by-Step, Continuous y Autopilot](#modos-de-ejecución-step-by-step-continuous-y-autopilot)
-- [Universal Action Fail-Fast y hook de guardia](#universal-action-fail-fast-y-hook-de-guardia)
+- [Guardia de 2 niveles (Two-Tier Guard) y disyuntor `N=3` por incidente](#guardia-de-2-niveles-two-tier-guard-y-disyuntor-n3-por-incidente)
 - [Verificación basada en evidencias (`watugonnado-verify`)](#verificación-basada-en-evidencias-watugonnado-verify)
 - [Reglas epistémicas de respuesta](#reglas-epistémicas-de-respuesta)
 - [Instalación](#instalación)
