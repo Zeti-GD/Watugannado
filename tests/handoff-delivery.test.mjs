@@ -89,6 +89,8 @@ test("transport changes to a delivery still prove the assignment", t => {
     "trailing spaces and CRLF": id => `<hc from="t1">[watugonnado assign ${id}]\r\n${body.replace("\n", "  \r\n")}</hc>`,
     "decomposed Hangul (NFD)": id => `<hc from="t1">[watugonnado assign ${id}]\n${body.normalize("NFD")}</hc>`,
     "marker without envelope": id => `[watugonnado assign ${id}]\n${body}`,
+    // Measured on Claude Code 2026-11-23: a pasted hc delivery arrives inside this wrapper.
+    "Claude Code paste wrapper": id => `\n\n<pasted_content id="038a">\n<hc from="t1">[watugonnado assign ${id}]\n${body}</hc>\n</pasted_content id="038a">\n`,
   };
   for (const [name, make] of Object.entries(variants)) {
     const id = h.receipt(body);
@@ -106,6 +108,10 @@ test("typed text in front of a delivery is not promoted and the receipt stays us
   assert.match(first, /^Watugonnado session mode: Step-by-Step\./);
   assert.match(first, /not accepted \(mixed-with-typed-text\)/);
   assert.equal(h.ack(id)?.reason, "mixed-with-typed-text");
+  assert.equal(h.claimed(id), false);
+  const wrapped = text => `<pasted_content id="9">\n${text}\n</pasted_content id="9">`;
+  assert.match(h.context("t2", "typed-after", message + " 그리고 이것도"), /mixed-with-typed-text/);
+  assert.match(h.context("t2", "typed-around-paste", "먼저 이것 " + wrapped(message)), /mixed-with-typed-text/);
   assert.equal(h.claimed(id), false);
   assert.match(h.context("t2", "after-clear", message), /^Watugonnado session mode: Autopilot\./);
   assert.equal(h.ack(id)?.result, "accepted");

@@ -58,9 +58,12 @@ export function resolveTerminal(target) {
 // Splits a prompt into what was typed around the delivery and the delivered body.
 // The `<hc …>` envelope may carry any attributes; the marker may sit anywhere in it.
 export function parseDelivery(text) {
-  const raw = String(text ?? "").trim();
-  const envelope = raw.match(/<hc\b([^>]*)>([\s\S]*)<\/hc>\s*$/);
-  const typedBefore = envelope ? raw.slice(0, envelope.index).trim() : "";
+  let raw = String(text ?? "").trim();
+  // Hosts may wrap pasted input, e.g. Claude Code's `<pasted_content id="…">…</pasted_content id="…">`.
+  // Only a wrapper around the whole prompt is removed; anything typed next to it stays visible below.
+  for (let w; (w = raw.match(/^<pasted_content\b[^>]*>([\s\S]*)<\/pasted_content\b[^>]*>$/));) raw = w[1].trim();
+  const envelope = raw.match(/<hc\b([^>]*)>([\s\S]*)<\/hc>/);
+  const typedBefore = envelope ? (raw.slice(0, envelope.index) + " " + raw.slice(envelope.index + envelope[0].length)).trim() : "";
   const inner = (envelope ? envelope[2] : raw).trim();
   const fromAttr = envelope?.[1].match(/\bfrom="([^"\n]*)"/)?.[1] ?? "";
   const sender = fromAttr.split(/\s+/).find(part => terminal.test(part)) || "";
