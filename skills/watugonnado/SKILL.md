@@ -124,7 +124,7 @@ Apply these rules to **every** conversational turn (both intermediate approval p
 | Native Todo sync | Markdown checklist | `TodoWrite` + Markdown | `update_plan` + Markdown |
 | Single delegation | `invoke_subagent` | `Agent` | Subagent / single run |
 | Parallel fan-out | `run_workflow` (avoid `swarm` unless requested) | Parallel `Agent` calls | Parallel runs / worktrees |
-| User confirmation | Plain text or `ask_question` | `AskUserQuestion` or plain text | Plain text prompt |
+| User confirmation | Plain text prompt; the user types the answer | Plain text prompt; the user types the answer (never `AskUserQuestion`) | Plain text prompt; the user types the answer |
 | Hard fail-fast hook | `hooks.json` (`PreToolUse` `deny`, `PostToolUse` + `Pre/PostInvocation` `terminate`) | `hooks/hooks.json` (`PostToolUseFailure` / `PostToolUse` `continue: false`, `PreToolUse` exit `2`) | `hooks/hooks.json` (`PostToolUse` `continue: false`, `PreToolUse` exit `2`) |
 
 ### Backtracking & Safe Pause Protocol
