@@ -54,7 +54,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const current = fs.readFileSync(file, "utf8");
   const next = build(current);
   if (process.argv.includes("--check")) {
-    if (next !== current) { console.error("hooks/hooks.json is out of date. Run: node scripts/build-hooks.mjs"); process.exit(1); }
+    // A Windows checkout with core.autocrlf=true turns LF into CRLF; that alone is not out of date.
+    if (next !== current.replace(/\r\n/g, "\n")) { console.error("hooks/hooks.json is out of date. Run: node scripts/build-hooks.mjs"); process.exit(1); }
     console.log("hooks/hooks.json is up to date.");
   } else {
     fs.writeFileSync(file, next);
