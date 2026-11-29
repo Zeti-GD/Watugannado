@@ -199,6 +199,8 @@ Watugonnado 在规则文件（[`rules/AGENTS.md`](./rules/AGENTS.md)）和钩子
 
 4. 用 `node scripts/doctor.mjs` 检查安装。它按宿主的方式运行钩子，并针对启动器、破坏性命令拦截、已验证的分派以及规则打印 `PASS` 或 `FAIL`。
 
+5. 在 Claude Code 中用 `/wtgd`，在 Codex 中用 `$wtgd` 即可快速调用。它是直接加载完整 `watugonnado` 技能的简短别名。
+
 运行测试使用 `node --test "tests/*.test.mjs"`（需要 Node 22 或更高版本）。
 
 无论市场名称和版本目录是什么，钩子启动器都能找到插件。因此改市场名称或提升版本都不会让钩子失效。修改 `scripts/build-hooks.mjs` 中的启动器之后，请运行 `node scripts/build-hooks.mjs` 重新生成 `hooks/hooks.json`。
@@ -231,8 +233,10 @@ Watugonnado/
 ├── skills/
 │   ├── watugonnado/
 │   │   └── SKILL.md                # 主 SpellDeck 路由与持久化 Todo 工作流技能
-│   └── watugonnado-verify/
-│       └── SKILL.md                # 强制 4 级证据优先验证技能
+│   ├── watugonnado-verify/
+│   │   └── SKILL.md                # 强制 4 级证据优先验证技能
+│   └── wtgd/
+│       └── SKILL.md                # 简短别名：加载 watugonnado 技能
 ├── scripts/
 │   ├── install.mjs                 # 三个宿主的安装脚本
 │   ├── doctor.mjs                  # 安装检查

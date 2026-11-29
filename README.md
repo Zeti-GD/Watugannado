@@ -199,6 +199,8 @@ Every conversational turn follows four strict reporting rules:
 
 4. Check the install with `node scripts/doctor.mjs`. It runs the hooks the way the hosts do and prints `PASS` or `FAIL` for the launcher, a blocked destructive command, a verified assignment and the rules.
 
+5. Start the workflow quickly with `/wtgd` in Claude Code or `$wtgd` in Codex. It is a short alias that loads the full `watugonnado` skill.
+
 Run the tests with `node --test "tests/*.test.mjs"` (Node 22 or newer).
 
 The hook launcher finds the plugin under any marketplace name and version folder, so renaming the marketplace or raising the version does not break the hooks. After editing the launcher in `scripts/build-hooks.mjs`, run `node scripts/build-hooks.mjs` to rewrite `hooks/hooks.json`.
@@ -231,8 +233,10 @@ Watugonnado/
 ├── skills/
 │   ├── watugonnado/
 │   │   └── SKILL.md                # Main SpellDeck router & persistent Todo workflow skill
-│   └── watugonnado-verify/
-│       └── SKILL.md                # Mandatory 4-level evidence-first verification skill
+│   ├── watugonnado-verify/
+│   │   └── SKILL.md                # Mandatory 4-level evidence-first verification skill
+│   └── wtgd/
+│       └── SKILL.md                # Short alias: loads the watugonnado skill
 ├── scripts/
 │   ├── install.mjs                 # Installer for the three hosts
 │   ├── doctor.mjs                  # Install check

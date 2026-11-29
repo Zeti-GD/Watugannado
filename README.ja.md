@@ -199,6 +199,8 @@ Watugonnado は、ルール定義（[`rules/AGENTS.md`](./rules/AGENTS.md)）と
 
 4. `node scripts/doctor.mjs` でインストールを確認します。ホストと同じ方法でフックを実行し、ランチャー、破壊的コマンドの遮断、検証済みの割り当て、規則について `PASS` または `FAIL` を表示します。
 
+5. Claude Code では `/wtgd`、Codex では `$wtgd` で短く呼び出せます。`watugonnado` スキル全体をそのまま読み込む別名です。
+
 テストは `node --test "tests/*.test.mjs"` で実行します（Node 22 以降）。
 
 フックのランチャーは、マーケットプレイス名やバージョンフォルダが何であってもプラグインを見つけます。そのため、マーケットプレイス名の変更やバージョンの引き上げでフックが壊れることはありません。`scripts/build-hooks.mjs` のランチャーを編集した後は、`node scripts/build-hooks.mjs` を実行して `hooks/hooks.json` を書き直してください。
@@ -231,8 +233,10 @@ Watugonnado/
 ├── skills/
 │   ├── watugonnado/
 │   │   └── SKILL.md                # メインスペルデッキルーターおよび永続 Todo スキル
-│   └── watugonnado-verify/
-│       └── SKILL.md                # 必須 4 段階証拠優先検証スキル
+│   ├── watugonnado-verify/
+│   │   └── SKILL.md                # 必須 4 段階証拠優先検証スキル
+│   └── wtgd/
+│       └── SKILL.md                # 短い別名: watugonnado スキルを読み込む
 ├── scripts/
 │   ├── install.mjs                 # 3 ホスト向けインストーラー
 │   ├── doctor.mjs                  # インストール確認

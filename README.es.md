@@ -199,6 +199,8 @@ Cada turno de conversación cumple cuatro reglas estrictas de redacción:
 
 4. Comprueba la instalación con `node scripts/doctor.mjs`. Ejecuta los hooks igual que los hosts y muestra `PASS` o `FAIL` para el lanzador, el bloqueo de un comando destructivo, una asignación verificada y las reglas.
 
+5. Inicia el flujo rápidamente con `/wtgd` en Claude Code o `$wtgd` en Codex. Es un alias corto que carga la habilidad `watugonnado` completa.
+
 Ejecuta las pruebas con `node --test "tests/*.test.mjs"` (Node 22 o superior).
 
 El lanzador de los hooks encuentra el plugin con cualquier nombre de marketplace y cualquier carpeta de versión. Por eso cambiar el nombre del marketplace o subir la versión no rompe los hooks. Después de editar el lanzador en `scripts/build-hooks.mjs`, ejecuta `node scripts/build-hooks.mjs` para reescribir `hooks/hooks.json`.
@@ -231,8 +233,10 @@ Watugonnado/
 ├── skills/
 │   ├── watugonnado/
 │   │   └── SKILL.md                # Habilidad principal de enrutador de SpellDecks y flujo Todo
-│   └── watugonnado-verify/
-│       └── SKILL.md                # Habilidad obligatoria de verificación en 4 niveles
+│   ├── watugonnado-verify/
+│   │   └── SKILL.md                # Habilidad obligatoria de verificación en 4 niveles
+│   └── wtgd/
+│       └── SKILL.md                # Alias corto: carga la habilidad watugonnado
 ├── scripts/
 │   ├── install.mjs                 # Instalador para los tres hosts
 │   ├── doctor.mjs                  # Comprobación de la instalación

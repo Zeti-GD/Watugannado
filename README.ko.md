@@ -199,6 +199,8 @@ Watugonnado는 규칙 문서([`rules/AGENTS.md`](./rules/AGENTS.md))와 런타�
 
 4. `node scripts/doctor.mjs` 로 설치를 확인합니다. 호스트와 같은 방식으로 훅을 띄우고, 실행 명령, 위험한 명령 차단, 검증된 할당, 규칙 항목마다 `PASS` 나 `FAIL` 을 출력합니다.
 
+5. Claude Code 에서는 `/wtgd`, Codex 에서는 `$wtgd` 로 짧게 부를 수 있습니다. 전체 `watugonnado` 스킬을 그대로 불러오는 별칭입니다.
+
 시험은 `node --test "tests/*.test.mjs"` 로 돌립니다(Node 22 이상).
 
 훅 실행 명령은 마켓플레이스 이름과 버전 폴더가 무엇이든 플러그인을 찾습니다. 그래서 마켓플레이스 이름을 바꾸거나 버전을 올려도 훅이 깨지지 않습니다. `scripts/build-hooks.mjs` 의 실행 명령을 고친 뒤에는 `node scripts/build-hooks.mjs` 로 `hooks/hooks.json` 을 다시 만듭니다.
@@ -231,8 +233,10 @@ Watugonnado/
 ├── skills/
 │   ├── watugonnado/
 │   │   └── SKILL.md                # 메인 스펠덱 라우터 및 영구 Todo 워크플로 스킬
-│   └── watugonnado-verify/
-│       └── SKILL.md                # 필수 4단계 증거 우선 검증 스킬
+│   ├── watugonnado-verify/
+│   │   └── SKILL.md                # 필수 4단계 증거 우선 검증 스킬
+│   └── wtgd/
+│       └── SKILL.md                # 짧은 별칭: watugonnado 스킬을 불러옴
 ├── scripts/
 │   ├── install.mjs                 # 세 호스트용 설치 스크립트
 │   ├── doctor.mjs                  # 설치 확인
