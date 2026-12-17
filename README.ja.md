@@ -145,8 +145,9 @@ Watugonnado は、ルール定義（[`rules/AGENTS.md`](./rules/AGENTS.md)）と
 3. **Tier 2 事象あたり `N=3` 自己修復許可（累積上限なし）**:
    - `edit_file` 不一致、パス誤字、シェル構文ミス、初回ビルド/テスト失敗などの通常エラーは全モードで 1〜2 回の自己修復を許可して並列呼び出しの連鎖停止を防ぎ、同一事象が `3/3` 回失敗した時点でのみ停止します。
    - 当該ツールやコマンドが成功するとカウンタは `0` にリセットされ、サブエージェントへは `inheritedFailureCount` / `inherited_failure_count` や `WATUGONNADO_INITIAL_FAILURES` で未解決回数を引き継げます。
+   - Autopilot のワーカーは失敗が合計 `9` 回に達すると停止します。失敗した操作が成功するか、成功が `10` 回続くと、この合計は消去されます。一時停止された個別の操作はそのままです。
 4. **無害なプローブ除外と実行の強制停止**:
-   - 非連結の単一プローブコマンド（`grep`、`rg`、`findstr`、`select-string`、`test-path`、`where`、`which`、`test -e/-f/-d`、`git diff --quiet`）の終了コード `1` は厳格な `fail-fast` 指定がない限り失敗回数に含めません。
+   - 非連結の単一プローブコマンド（`grep`、`rg`、`findstr`、`select-string`、`test-path`、`where`、`which`、`test -e/-f/-d`、`git diff --quiet`）の終了コード `1` と、ファイル読み取りツールの「ファイルなし」は、厳格な `fail-fast` 指定がない限り失敗回数に含めません。
    - 停止条件到達時は `.abort.json` をアトミックに記録して **Antigravity**（`PreToolUse` `deny`、`Pre/PostInvocation` `terminate`）と **Claude Code・Codex**（`PostToolUse`/`PostToolUseFailure` `continue: false`、後続 `PreToolUse` 終了コード `2`）を遮断し、新規プロンプトで自動リセットします。
 
 ---

@@ -145,8 +145,9 @@ Watugonnado 在规则文件（[`rules/AGENTS.md`](./rules/AGENTS.md)）和钩子
 3. **Tier 2 单次事件 `N=3` 自愈额度（无全局累计上限）**：
    - `edit_file` 目标不匹配、路径拼写错误、Shell 语法笔误、构建/测试首次失败等常规错误在所有模式下均允许 1–2 次自愈重试且不连坐并行调用，仅当同一事件达到 `3/3` 次失败时才熔断。
    - 一旦对应工具或 Shell 命令成功即清零该事件计数；子代理可通过 `inheritedFailureCount` / `inherited_failure_count` 或 `WATUGONNADO_INITIAL_FAILURES` 继承未解决计数。
+   - Autopilot 工作会话累计失败 `9` 次即停止。失败的操作随后成功，或连续成功 `10` 次，都会清除该累计值。已暂停的单个操作仍保持暂停。
 4. **无害探测豁免与硬性阻断**：
-   - 未串联的单条探测命令（`grep`、`rg`、`findstr`、`select-string`、`test-path`、`where`、`which`、`test -e/-f/-d`、`git diff --quiet`）返回退出码 `1` 时，除非用户要求严格 `fail-fast`，否则不计入失败次数。
+   - 未串联的单条探测命令（`grep`、`rg`、`findstr`、`select-string`、`test-path`、`where`、`which`、`test -e/-f/-d`、`git diff --quiet`）返回退出码 `1`，以及文件读取工具报告文件不存在时，除非用户要求严格 `fail-fast`，否则不计入失败次数。
    - 触发中止条件时原子写入 `.abort.json`，拦截 **Antigravity**（`PreToolUse` `deny`、`Pre/PostInvocation` `terminate`）与 **Claude Code / Codex**（`PostToolUse`/`PostToolUseFailure` `continue: false`，后续 `PreToolUse` 退出码 `2`），并在下一条用户提示时自动复位。
 
 ---

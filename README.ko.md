@@ -145,8 +145,9 @@ Watugonnado는 규칙 문서([`rules/AGENTS.md`](./rules/AGENTS.md))와 런타�
 3. **Tier 2 회당 `N=3` 자가 교정 허용 (누적 상한 없음)**:
    - `edit_file` 타겟 불일치, 경로 오타, 셸 문법 오타, 테스트·빌드 1차 실패 등 일반 도구 오류는 모든 모드에서 1~2회 자가 교정을 허용해 병렬 호출 연쇄 중단을 막고, 같은 회차에서 성공하지 못한 채 `3/3`회 실패할 때만 서킷 브레이커로 중단합니다.
    - 해당 도구나 셸 명령이 성공하면 회당 카운터가 `0`으로 초기화되며, 하위 에이전트 재위임 시 `inheritedFailureCount` / `inherited_failure_count` 페이로드나 `WATUGONNADO_INITIAL_FAILURES` 환경 변수로 미해결 카운트를 승계할 수 있습니다.
+   - Autopilot 작업자는 실패가 모두 `9`회 쌓이면 멈춥니다. 실패했던 작업이 성공하거나 성공이 `10`회 이어지면 이 합계를 지웁니다. 이미 멈춘 개별 작업은 그대로 멈춰 있습니다.
 4. **무해한 탐색 명령 예외 및 강제 실행 차단**:
-   - 체이닝되지 않은 단일 셸 탐색 명령(`grep`, `rg`, `findstr`, `select-string`, `test-path`, `where`, `which`, `test -e/-f/-d`, `git diff --quiet`)의 종료 코드 `1`은 엄격한 `fail-fast` 요청이 없는 한 실패 횟수에 합산하지 않습니다.
+   - 체이닝되지 않은 단일 셸 탐색 명령(`grep`, `rg`, `findstr`, `select-string`, `test-path`, `where`, `which`, `test -e/-f/-d`, `git diff --quiet`)의 종료 코드 `1`과 파일 읽기 도구의 「파일 없음」은 엄격한 `fail-fast` 요청이 없는 한 실패 횟수에 합산하지 않습니다.
    - 중단 조건 도달 시 `.abort.json`을 원자적으로 기록해 **Antigravity**(`PreToolUse` `deny`, `Pre/PostInvocation` `terminate`)와 **Claude Code·Codex**(`PostToolUse`/`PostToolUseFailure` `continue: false`, 후속 `PreToolUse` 종료 코드 `2`)를 차단하고, 새 사용자 프롬프트 입력 시 자동 초기화합니다.
 
 ---

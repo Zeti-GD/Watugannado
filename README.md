@@ -145,8 +145,9 @@ Watugonnado enforces **No Silent Fallback** and a **per-incident `N=3` self-corr
 3. **Tier 2 Per-Incident `N=3` Self-Correction (No Cumulative Cap)**:
    - Routine tool failures (`edit_file` target mismatch, path typos, shell syntax typos, initial build/test failures) allow 1–2 self-correction retries across all modes without aborting sibling parallel calls, halting only when an incident reaches `3/3` failures.
    - Succeeding resets that incident counter to `0`; subagents can inherit unresolved counts via `inheritedFailureCount` / `inherited_failure_count` or `WATUGONNADO_INITIAL_FAILURES`.
+   - An Autopilot worker stops at `9` failures in total. A success of the failed operation, or `10` successes in a row, clears that total. Suspended operations stay suspended.
 4. **Benign Probe Filtering & Hard Execution Block**:
-   - Non-chained shell probes (`grep`, `rg`, `findstr`, `select-string`, `test-path`, `where`, `which`, `test -e/-f/-d`, `git diff --quiet`) returning exit code `1` are not counted unless strict `fail-fast` was requested.
+   - Non-chained shell probes (`grep`, `rg`, `findstr`, `select-string`, `test-path`, `where`, `which`, `test -e/-f/-d`, `git diff --quiet`) returning exit code `1`, and file-read tools that report a missing file, are not counted unless strict `fail-fast` was requested.
    - When triggered, writes `.abort.json` atomically to block **Antigravity** (`PreToolUse` `deny`, `Pre/PostInvocation` `terminate`) and **Claude Code / Codex** (`PostToolUse` / `PostToolUseFailure` `continue: false`, subsequent `PreToolUse` exit `2`), resetting automatically on the next user prompt.
 
 ---

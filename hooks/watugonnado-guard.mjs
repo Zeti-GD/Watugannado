@@ -15,6 +15,13 @@ const DESTRUCTIVE_CMD_RE =
 const DESTRUCTIVE_CMD_CASE_RE = /\bgit\s+branch\s+-D(?=$|\s)/;
 
 const PER_INCIDENT_FAILURE_LIMIT = 3;
+const WORKER_FAILURE_LIMIT = 9;
+// A fixed script runs as a different command, so its success never matches the failed operation.
+// This many successes in a row count as recovery for the worker total.
+const WORKER_RECOVERY_SUCCESSES = 10;
+const FILE_READ_TOOLS = new Set(["read", "read_file", "view_file"]);
+const MISSING_FILE_RE =
+  /\b(?:file|path|directory) (?:does not exist|not found)\b|\bENOENT\b|\bno such file or directory\b|\bcannot find the (?:file|path)\b/i;
 
 const EXIT_ONE_TEXT_RE = /^(?:exit\s*(?:code|status)|code)\s*:?\s*1\b|^exit\s*1$/im;
 const BENIGN_SINGLE_PROBES = new Set([
@@ -278,6 +285,7 @@ function defaultState() {
     assignment: null,
     suspended: {},
     workerFailures: {},
+    workerSuccesses: {},
     inheritedFailures: 0,
     failureCountsBySig: {},
     seenToolIds: [],
@@ -315,6 +323,7 @@ function parseStateSnapshot(raw) {
     assignment: parsed.assignment || null,
     suspended: parsed.suspended || {},
     workerFailures: parsed.workerFailures || {},
+    workerSuccesses: parsed.workerSuccesses || {},
     inheritedFailures: Number(parsed.inheritedFailures) || 0,
     failureCountsBySig:
       parsed.failureCountsBySig &&
@@ -899,17 +908,32 @@ function recordIncidentFailureAndCheckBreaker(state, key, worker) {
   const count = (state.failureCountsBySig[key] || 0) + 1;
   state.failureCountsBySig[key] = count;
   state.workerFailures[worker] = (state.workerFailures[worker] || 0) + 1;
+  delete state.workerSuccesses[worker];
   const limit = state.failFastRequested ? 1 : PER_INCIDENT_FAILURE_LIMIT;
   const incidentCount = count + state.inheritedFailures;
   return { incidentCount, limit, tripped: incidentCount >= limit };
 }
 
 function resetIncidentFailureOnSuccess(state, key, worker) {
-  if (!state.failureCountsBySig[key]) return false;
+  if (!state.failureCountsBySig[key]) return recordWorkerSuccess(state, worker);
   delete state.failureCountsBySig[key];
   delete state.suspended[key];
   delete state.workerFailures[worker];
+  delete state.workerSuccesses[worker];
   state.inheritedFailures = 0;
+  return true;
+}
+
+// Clears only the worker total. Each failed operation keeps its own count and suspension.
+function recordWorkerSuccess(state, worker) {
+  if (!state.workerFailures[worker]) return false;
+  const streak = (state.workerSuccesses[worker] || 0) + 1;
+  if (streak >= WORKER_RECOVERY_SUCCESSES) {
+    delete state.workerFailures[worker];
+    delete state.workerSuccesses[worker];
+  } else {
+    state.workerSuccesses[worker] = streak;
+  }
   return true;
 }
 
@@ -918,12 +942,12 @@ function recordToolFailure(state, payload, tool, cmd) {
   const worker = workerKey(payload);
   const breaker = recordIncidentFailureAndCheckBreaker(state, key, worker);
   if (state.mode !== "Autopilot" || state.failFastRequested) return breaker;
-  if (state.workerFailures[worker] >= 9) {
+  if (state.workerFailures[worker] >= WORKER_FAILURE_LIMIT) {
     if (payload.agent_id || payload.agentId) {
-      state.suspended[worker] = "Worker stopped after nine failures without a related recovery.";
+      state.suspended[worker] = "Worker stopped after nine failures without a recovery.";
       return { ...breaker, isolated: worker };
     }
-    return { incidentCount: state.workerFailures[worker], limit: 9, tripped: true };
+    return { incidentCount: state.workerFailures[worker], limit: WORKER_FAILURE_LIMIT, tripped: true };
   }
   if (breaker.tripped) {
     state.suspended[key] = "Repeated failure. Inspect the failed operation and continue independent work.";
@@ -1183,6 +1207,15 @@ function extractFailureFromString(respStr, cmd, shellTool, isFailureEvent) {
 }
 
 function extractFailure(payload, event, host) {
+  const failure = extractReportedFailure(payload, event, host);
+  const tool = String(payload.toolCall?.name || payload.tool_name || "").trim().toLowerCase();
+  if (typeof failure === "string" && FILE_READ_TOOLS.has(tool) && MISSING_FILE_RE.test(failure)) {
+    return { benignProbe: true, message: failure };
+  }
+  return failure;
+}
+
+function extractReportedFailure(payload, event, host) {
   const cmd = extractCommandString(payload);
   const shellTool = isShellTool(payload, cmd);
 
@@ -1488,11 +1521,13 @@ function handlePrompt(host, payload, stateFile, abortFile, state, lockToken) {
     state.clearFailedError = "";
     state.suspended = {};
     state.workerFailures = {};
+    state.workerSuccesses = {};
     state.failureCountsBySig = {};
     state.inheritedFailures = 0;
   } else if (!steering && !decision.peer && state.mode !== "Autopilot" && state.promptSeq > 0) {
     state.failureCountsBySig = {};
     state.workerFailures = {};
+    state.workerSuccesses = {};
     state.inheritedFailures = 0;
   } else if (state.promptSeq === 0) {
     state.inheritedFailures = getInitialInheritedFailures(payload);

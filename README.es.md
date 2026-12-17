@@ -145,8 +145,9 @@ Watugonnado aplica **Sin alternativa silenciosa** y un **límite `N=3` de autorr
 3. **Nivel 2 Autorreparación `N=3` por incidente (sin límite acumulativo)**:
    - Fallos rutinarios (`edit_file` sin coincidencia exacta, rutas erróneas, errores de sintaxis o fallos iniciales de pruebas) permiten 1–2 reintentos en todos los modos sin abortar llamadas paralelas, deteniendo solo al llegar a `3/3`.
    - Al tener éxito, el contador del incidente vuelve a `0`; los subagentes pueden heredar conteos activos mediante `inheritedFailureCount` / `inherited_failure_count` o `WATUGONNADO_INITIAL_FAILURES`.
+   - Un trabajador en Autopilot se detiene al sumar `9` fallos. El éxito de la operación fallida, o `10` éxitos seguidos, borra esa suma. Las operaciones suspendidas siguen suspendidas.
 4. **Exclusión de sondas benignas y bloqueo estricto**:
-   - Sondas simples sin encadenar (`grep`, `rg`, `findstr`, `select-string`, `test-path`, `where`, `which`, `test -e/-f/-d`, `git diff --quiet`) con salida `1` se ignoran salvo petición explícita de `fail-fast`.
+   - Sondas simples sin encadenar (`grep`, `rg`, `findstr`, `select-string`, `test-path`, `where`, `which`, `test -e/-f/-d`, `git diff --quiet`) con salida `1`, y las herramientas de lectura que informan de un archivo inexistente, se ignoran salvo petición explícita de `fail-fast`.
    - Al activarse el bloqueo, escribe `.abort.json` atómicamente para detener **Antigravity** (`PreToolUse` `deny`, `Pre/PostInvocation` `terminate`) y **Claude Code / Codex** (`PostToolUse`/`PostToolUseFailure` `continue: false`, `PreToolUse` exit `2`), reiniciándose automáticamente en el siguiente prompt.
 
 ---

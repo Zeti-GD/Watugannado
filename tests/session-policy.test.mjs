@@ -127,12 +127,12 @@ function fixture(t, host) {
       }
     }
 
-    function post(target, { tool = "fixture_edit", failed = true, toolId = randomUUID(), actor } = {}) {
+    function post(target, { tool = "fixture_edit", failed = true, toolId = randomUUID(), actor, error = failure } = {}) {
       const payload = toolPayload(tool, target, toolId, actor);
       const event = failed && host === "claude" ? "PostToolUseFailure" : "PostToolUse";
-      if (antigravity && failed) payload.error = failure;
+      if (antigravity && failed) payload.error = error;
       if (!antigravity) {
-        payload.tool_response = { exit_code: failed ? 3 : 0, stderr: failed ? failure : "" };
+        payload.tool_response = { exit_code: failed ? 3 : 0, stderr: failed ? error : "" };
       }
       return run(event, payload).body;
     }
@@ -337,6 +337,47 @@ for (const host of ["antigravity", "claude", "codex"]) {
     const ninth = worker.post("fixture-8.txt");
     expectStop(host === "antigravity" ? worker.postInvocation() : ninth, /9\/9/);
     worker.pre("unrelated.txt", { reason: /9\/9/ });
+  });
+
+  test(`${host}: ten successes in a row clear the worker total but not a suspended operation`, (t) => {
+    const { session, expectMode, expectStop } = fixture(t, host);
+    const worker = session();
+    expectMode(worker.prompt("Inspect independent files.", nativeChild), "Autopilot");
+    const succeed = (count) => {
+      for (let i = 0; i < count; i += 1) assert.deepEqual(worker.post("other.txt", { failed: false }), {});
+    };
+    for (let i = 0; i < 3; i += 1) assert.deepEqual(worker.post("stuck.txt"), {});
+    for (let i = 0; i < 5; i += 1) assert.deepEqual(worker.post(`first-${i}.txt`), {});
+    succeed(10);
+    worker.pre("stuck.txt", { reason: /Repeated failure/ });
+
+    // Nine successes are not enough, and a failure restarts the streak.
+    assert.deepEqual(worker.post("second-0.txt"), {});
+    succeed(9);
+    for (let i = 1; i < 8; i += 1) assert.deepEqual(worker.post(`second-${i}.txt`), {});
+    worker.pre("unrelated.txt");
+    const ninth = worker.post("second-8.txt");
+    expectStop(host === "antigravity" ? worker.postInvocation() : ninth, /9\/9/);
+  });
+
+  test(`${host}: reading a missing file is not a failure unless fail-fast was requested`, (t) => {
+    const { session, expectMode, expectStop } = fixture(t, host);
+    const tool = host === "antigravity" ? "view_file" : "Read";
+    const missing = { tool, error: "File does not exist. Note: your current working directory is C:\\fixture." };
+    const worker = session();
+    expectMode(worker.prompt("Inspect independent files.", nativeChild), "Autopilot");
+    for (let i = 0; i < 10; i += 1) assert.deepEqual(worker.post("missing.txt", missing), {});
+    worker.pre("missing.txt", { tool });
+    // Other read errors and missing files in other tools still count.
+    for (let i = 0; i < 3; i += 1) assert.deepEqual(worker.post("locked.txt", { tool, error: "Permission denied" }), {});
+    worker.pre("locked.txt", { tool, reason: /Repeated failure/ });
+    for (let i = 0; i < 3; i += 1) assert.deepEqual(worker.post("target.txt", { error: missing.error }), {});
+    worker.pre("target.txt", { reason: /Repeated failure/ });
+
+    const strict = session();
+    strict.prompt("fail-fast");
+    const first = strict.post("missing.txt", missing);
+    expectStop(host === "antigravity" ? strict.postInvocation() : first, /failed; halting immediately/);
   });
 
   test(`${host}: strict abort survives reports, duplicate prompts, and successful tool callbacks`, (t) => {
